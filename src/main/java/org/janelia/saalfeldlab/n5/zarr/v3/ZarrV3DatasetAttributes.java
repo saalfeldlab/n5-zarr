@@ -482,7 +482,7 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 				jsonObject.add(DIMENSION_NAMES_KEY, reverseJsonArray(dimNamesArray));
 			}
 
-			jsonObject.add(CODECS_KEY, serializeCodecs(concatenateCodecs(src), CodecInfo[].class, context));
+			jsonObject.add(CODECS_KEY, serializeCodecs(CodecParser.concatenateCodecs(src), CodecInfo[].class, context));
 			return jsonObject;
 		}
 
@@ -511,6 +511,10 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		 * 	<li>Combines any adjacent {@link TransposeCodecInfo}s.</li>
 		 * 	<li>Removes the resulting TransposeCodec if it is the identity.</li>
 		 * </ol>
+		 * Simplification only applies when every codec is a {@link ZarrTransposeCodecInfo}.
+		 * Any other dataset codec (for example {@code scale_offset} or {@code cast_value})
+		 * is passed through untouched, since dropping it would silently return encoded
+		 * values as if they were raw.
 		 *
 		 * @param datasetCodecs
 		 *            the input codecs
@@ -518,16 +522,9 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		 */
 		private static DatasetCodecInfo[] simplifyDatasetCodecs(DatasetCodecInfo[] datasetCodecs) {
 
-			// currently ignoring the possibility DatasetCodecInfos that are not TransposeCodecInfos
-			// address this when other such codecs are implemented and supported
-
 			for (int i = 0; i < datasetCodecs.length; i++)
-				if (!(datasetCodecs[i] instanceof ZarrTransposeCodecInfo)) {
-					System.err.println("Warning: can not parse " + i + "th dataset codec."
-							+ "Trying to continue.");
-
-					return new DatasetCodecInfo[0];
-				}
+				if (!(datasetCodecs[i] instanceof ZarrTransposeCodecInfo))
+					return datasetCodecs;
 
 			ZarrTransposeCodecInfo[] transposeCodecs = new ZarrTransposeCodecInfo[datasetCodecs.length];
 			for( int i = 0; i < datasetCodecs.length; i++ )
@@ -565,13 +562,6 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 
 			return null;
 		}
-	}
-
-	private static CodecInfo[] concatenateCodecs( ZarrV3DatasetAttributes attributes) {
-		final CodecInfo[] codecs = new CodecInfo[ attributes.getDataCodecInfos().length + 1 ];
-		codecs[0] = attributes.getBlockCodecInfo();
-		System.arraycopy(attributes.getDataCodecInfos(), 0, codecs, 1, attributes.getDataCodecInfos().length);
-		return codecs;
 	}
 
 	public static Builder builder(final long[] dimensions, final DataType dataType) {
