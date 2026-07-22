@@ -528,7 +528,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 				jsonObject.add(DIMENSION_NAMES_KEY, reverseJsonArray(dimNamesArray));
 			}
 
-			jsonObject.add(CODECS_KEY, serializeCodecs(concatenateCodecs(src), CodecInfo[].class, context));
+			jsonObject.add(CODECS_KEY, serializeCodecs(CodecParser.concatenateCodecs(src), CodecInfo[].class, context));
 			return jsonObject;
 		}
 
@@ -557,6 +557,10 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		 * 	<li>Combines any adjacent {@link TransposeCodecInfo}s.</li>
 		 * 	<li>Removes the resulting TransposeCodec if it is the identity.</li>
 		 * </ol>
+		 * Simplification only applies when every codec is a {@link ZarrTransposeCodecInfo}.
+		 * Any other dataset codec (for example {@code scale_offset} or {@code cast_value})
+		 * is passed through untouched, since dropping it would silently return encoded
+		 * values as if they were raw.
 		 *
 		 * @param datasetCodecs
 		 *            the input codecs
@@ -564,16 +568,9 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		 */
 		private static DatasetCodecInfo[] simplifyDatasetCodecs(DatasetCodecInfo[] datasetCodecs) {
 
-			// currently ignoring the possibility DatasetCodecInfos that are not TransposeCodecInfos
-			// address this when other such codecs are implemented and supported
-
 			for (int i = 0; i < datasetCodecs.length; i++)
-				if (!(datasetCodecs[i] instanceof TransposeCodecInfo)) {
-					System.err.println("Warning: can not parse " + i + "th dataset codec."
-							+ "Trying to continue.");
-
-					return new DatasetCodecInfo[0];
-				}
+				if (!(datasetCodecs[i] instanceof ZarrTransposeCodecInfo))
+					return datasetCodecs;
 
 			TransposeCodecInfo[] transposeCodecs = new TransposeCodecInfo[datasetCodecs.length];
 			for( int i = 0; i < datasetCodecs.length; i++ )
