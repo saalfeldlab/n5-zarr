@@ -13,18 +13,17 @@ import static org.junit.Assert.fail;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.lang.reflect.Type;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
 
 import org.janelia.saalfeldlab.n5.AbstractN5Test;
 import org.janelia.saalfeldlab.n5.ByteArrayDataBlock;
 import org.janelia.saalfeldlab.n5.Compression;
+import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.DataBlock;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
@@ -60,7 +59,7 @@ import org.junit.Test;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
-import com.google.gson.reflect.TypeToken;
+import com.google.gson.JsonObject;
 
 import net.imglib2.RandomAccess;
 import net.imglib2.RandomAccessibleInterval;
@@ -211,13 +210,15 @@ public class ZarrV3Test extends AbstractN5Test {
 	/**
 	 * Asserts that a newly created dataset has {@code fill_value} as a JSON number, or as {@code null} (not as a string).
 	 * <p>
-	 * Both of the shorter ways to get at the value would make that assertion vacuous, so the whole
-	 * document is read through {@code ContainerDialect.getAttributes(N5DirectoryPath)}:
+	 * The shorter ways to get at the value would each break that assertion, so the whole document
+	 * is read through {@link ZarrV3Dialect#getRawAttributes(N5DirectoryPath)}:
 	 * <ul>
-	 * <li>{@code getAttribute(datasetName, "/", JsonElement.class)} returns only
-	 * {@code zarr.json}'s user {@code attributes} member, because {@link ZarrV3Dialect} rewrites
-	 * the root attribute key {@code ""} to {@code "attributes/"} -- and a fresh dataset has no such
-	 * member, so the result is {@code null}.</li>
+	 * <li>{@code getAttribute(datasetName, "fill_value", JsonElement.class)} cannot see it at all:
+	 * {@link ZarrV3Dialect}'s attribute methods address only {@code zarr.json}'s user
+	 * {@code attributes} member, and the fill value is not in it.</li>
+	 * <li>{@link ZarrV3Dialect#getRawAttribute} with {@code JsonElement.class} returns {@code null}
+	 * both for a JSON {@code null} and for a missing key, so it would reject the legal {@code null}
+	 * and could not tell it apart from an absent {@code fill_value}.</li>
 	 * <li>{@link ZarrV3DatasetAttributes} does not retain the JSON type: its adapter reads the key
 	 * with {@code getAsString()} and re-derives a {@code JsonPrimitive} from that string, so
 	 * {@code 0} and {@code "0"} in the document parse to the same object.</li>
@@ -229,8 +230,10 @@ public class ZarrV3Test extends AbstractN5Test {
 		try (GsonKeyValueN5Writer n5 = (GsonKeyValueN5Writer)createTempN5Writer()) {
 			n5.createDataset(datasetName, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
 
-			final JsonElement elem = n5.getContainerDialect().getAttributes(N5DirectoryPath.of(datasetName));
-			final JsonElement fillValueJson = elem.getAsJsonObject().get("fill_value");
+			final ZarrV3Dialect containerDialect = (ZarrV3Dialect) n5.getContainerDialect();
+			final JsonObject zarrJson = containerDialect.getRawAttributes(N5DirectoryPath.of(datasetName)).getAsJsonObject();
+			assertTrue("zarr.json has no fill_value", zarrJson.has("fill_value"));
+			final JsonElement fillValueJson = zarrJson.get("fill_value");
 			assertTrue(fillValueJson.isJsonNull() || fillValueJson.getAsJsonPrimitive().isNumber());
 		}
 	}
@@ -301,7 +304,9 @@ public class ZarrV3Test extends AbstractN5Test {
 			final Version n5Version = writer.getVersion();
 			assertEquals(n5Version, ZarrV3KeyValueReader.ZARR_3_VERSION);
 
-			writer.setAttribute("/", ZarrV3Node.ZARR_FORMAT_KEY, ZarrV3KeyValueReader.ZARR_3_VERSION.getMajor() + 1);
+			// zarr_format is a top-level key of zarr.json, not a user attribute
+			((ZarrV3Dialect)((GsonKeyValueN5Writer)writer).getContainerDialect()).setRawAttribute(N5DirectoryPath.of(""),
+					ZarrV3Node.ZARR_FORMAT_KEY, ZarrV3KeyValueReader.ZARR_3_VERSION.getMajor() + 1);
 
 			final Version version = writer.getVersion();
 			assertFalse(ZarrV3KeyValueReader.ZARR_3_VERSION.isCompatible(version));
@@ -726,62 +731,6 @@ public class ZarrV3Test extends AbstractN5Test {
 
 		final UnsignedByteType refUnsignedByte = new UnsignedByteType();
 		assertIsSequence(N5Utils.open(n5Zarr, testZarrDatasetName + "/3x2_c_u1"), refUnsignedByte);
-	}
-
-	@Test
-	@Override
-	public void testAttributes()  {
-
-		try (final N5Writer n5 = createTempN5Writer()) {
-
-			n5.createGroup(groupName);
-
-			n5.setAttribute(groupName, "key1", "value1");
-			// length 3 because it includes "zarr_format" and "node_type"
-			Assert.assertEquals(3, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", String.class));
-			/* type interface */
-			final Type typeString = new TypeToken<String>() {}.getType();
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", typeString));
-
-			final Map<String, String> newAttributes = new HashMap<>();
-			newAttributes.put("key2", "value2");
-			newAttributes.put("key3", "value3");
-			n5.setAttributes(groupName, newAttributes);
-
-			// length 5 because it includes "zarr_format" and "node_type"
-			Assert.assertEquals(5, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", String.class));
-			Assert.assertEquals("value2", n5.getAttribute(groupName, "key2", String.class));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", String.class));
-			/* type interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", typeString));
-			Assert.assertEquals("value2", n5.getAttribute(groupName, "key2", typeString));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", typeString));
-
-			n5.setAttribute(groupName, "key1", 1);
-			n5.setAttribute(groupName, "key2", 2);
-
-			// length 5 because it includes "zarr_format" and "node_type"
-			Assert.assertEquals(5, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals(Integer.valueOf(1), n5.getAttribute(groupName, "key1", Integer.class));
-			Assert.assertEquals(Integer.valueOf(2), n5.getAttribute(groupName, "key2", Integer.class));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", String.class));
-			/* type interface */
-			final Type typeInteger = new TypeToken<Integer>() {}.getType();
-			Assert.assertEquals(Integer.valueOf(1), n5.getAttribute(groupName, "key1", typeInteger));
-			Assert.assertEquals(Integer.valueOf(2), n5.getAttribute(groupName, "key2", typeInteger));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", typeString));
-
-			n5.removeAttribute(groupName, "key1");
-			n5.removeAttribute(groupName, "key2");
-			n5.removeAttribute(groupName, "key3");
-			// length 2 because it includes "zarr_format" and "node_type"
-			Assert.assertEquals(2, n5.listAttributes(groupName).size());
-		}
 	}
 
 	@Test

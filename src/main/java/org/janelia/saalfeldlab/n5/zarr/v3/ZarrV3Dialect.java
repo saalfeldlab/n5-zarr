@@ -12,19 +12,11 @@ import org.janelia.saalfeldlab.n5.GsonUtils;
 import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
-import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.N5URI;
 import org.janelia.saalfeldlab.n5.HierarchyStore;
 
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.CHUNK_GRID_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.CHUNK_KEY_ENCODING_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.CODECS_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.DATA_TYPE_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.DIMENSION_NAMES_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.FILL_VALUE_KEY;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes.SHAPE_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3KeyValueReader.ZARR_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ATTRIBUTES_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.NODE_TYPE_KEY;
@@ -39,22 +31,12 @@ import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ZARR_FORMAT_KEY;
  * <li>The "node_type" attribute declares whether a directory is a group or a dataset.</li>
  * <li>User-defined attributes are nested under the "attributes/" path in "zarr.json"</li>
  * </ul>
- * Group/array attributes will be merged with the "user attributes" (nested
- * under the "attributes/" path in "zarr.json") for {@link #getAttributes} and
- * {@link #setAttributes}.
+ * TODO: explain attribute handling
+ * {@link #getAttributes} and {@link #setAttributes}
+ * Group/array attributes are not visible as "user attributes" (nested
+ * under the "attributes/" path in "zarr.json") for
  */
 public final class ZarrV3Dialect implements ContainerDialect {
-
-	/**
-	 * If {@code flattenAttributes == true} then group/array attributes will be
-	 * merged into the "user attributes" nested under the {@code attributes/}
-	 * key in {@code zarr.json} for {@link #getAttributes} and {@link
-	 * #setAttributes}.
-	 * <p>
-	 * If {@code flattenAttributes == false} then only the "user attributes" are
-	 * considered.
-	 */
-	private static final boolean flattenAttributes = true;
 
 	private final HierarchyStore store;
 	private final Gson gson;
@@ -91,16 +73,41 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		return new ZarrV3Dialect(store, gson);
 	}
 
+	/**
+	 * TODO
+	 *
+	 * @param path
+	 * @param key
+	 * @param type
+	 * @return
+	 * @param <T>
+	 * @throws N5IOException
+	 * @throws N5ClassCastException
+	 */
+	public <T> T getRawAttribute(
+			final N5DirectoryPath path,
+			final String key,
+			final Type type) throws N5IOException, N5ClassCastException {
+
+		final JsonElement attributes = store.readAttributesJson(path, ZARR_KEY, gson);
+		final String normalizedKey = N5URI.normalizeAttributePath(key);
+		try {
+			return GsonUtils.readAttribute(attributes, normalizedKey, type, gson);
+		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
+			throw new N5ClassCastException(e);
+		}
+	}
+
 	@Override
 	public <T> T getAttribute(
 			final N5DirectoryPath path,
 			final String key,
 			final Type type) throws N5IOException, N5ClassCastException {
 
-		final JsonElement attributes = store.readAttributesJson(path, ZARR_KEY, gson);
-		final String insertionPath = insertionPath(N5URI.normalizeAttributePath(key));
+		final JsonElement attributes = getAttributes(path);
+		final String normalizedKey = N5URI.normalizeAttributePath(key);
 		try {
-			return GsonUtils.readAttribute(attributes, insertionPath, type, gson);
+			return GsonUtils.readAttribute(attributes, normalizedKey, type, gson);
 		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
 			throw new N5ClassCastException(e);
 		}
@@ -153,23 +160,53 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		return store.listDirectories(group);
 	}
 
+	/**
+	 * Returns the contents of "zarr.json" in the given {@code path} as a {@code JsonElement},
+	 * or {@code null} if the requested "zarr.json" does not exist.
+	 * <p>
+	 * This returns the raw attributes tree, not processed in any way. In particular
+	 * <ul>
+	 * <li>User attributes are nested under the "attributes/" path.</li>
+	 * <li>Dataset dimensions etc. are not re-ordered to conform to imglib2/n5 convention (F-Order).</li>
+	 * </ul>
+	 *
+	 * @param path
+	 * 		the path of the group or dataset for which to read the attributes.
+	 *
+	 * @return the attributes as a json element, or {@code null} if the attributes file does not exist
+	 *
+	 * @throws N5IOException
+	 * 		if an error occurs while reading the attributes
+	 */
+	public JsonElement getRawAttributes(final N5DirectoryPath path) throws N5IOException {
+
+		return store.readAttributesJson(path, ZARR_KEY, gson);
+	}
+
 	@Override
 	public JsonElement getAttributes(final N5DirectoryPath path) throws N5IOException {
 
 		final JsonElement json = store.readAttributesJson(path, ZARR_KEY, gson);
 		if (json == null || !json.isJsonObject())
 			return null;
+		return json.getAsJsonObject().get(ATTRIBUTES_KEY);
+	}
 
-		JsonObject obj = json.getAsJsonObject();
-		if (!flattenAttributes)
-			return obj.get(ATTRIBUTES_KEY);
+	/**
+	 * TODO
+	 *
+	 * @param path
+	 * @param attributePath
+	 * @param attribute
+	 * @param <T>
+	 * @throws N5IOException
+	 */
+	public <T> void setRawAttribute(
+			final N5DirectoryPath path,
+			final String attributePath,
+			final T attribute) throws N5IOException {
 
-		if (obj.has(ATTRIBUTES_KEY)) {
-			final JsonElement attr = obj.remove(ATTRIBUTES_KEY);
-			if (attr != null && attr.isJsonObject())
-				attr.getAsJsonObject().asMap().forEach(obj::add);
-		}
-		return obj;
+		setRawAttributes(path, Collections.singletonMap(attributePath, attribute));
 	}
 
 	@Override
@@ -182,75 +219,13 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	}
 
 	/**
-	 * Insert attribute into {@code root} element (root of parsed {@code
-	 * zarr.json} file), trying to guess the correct insertion place based on
-	 * the {@code key}:
-	 * <p>
-	 * If {@code key} is a (mandatory or optional) array or group attribute then
-	 * {@code key} is the insertion path ({@code attribute} is inserted into the
-	 * {@code root} at {@code key}). The same is true if {@code key} starts with
-	 * an array or group attribute followed by "/" (for example {@code
-	 * key="chunk_grid/configuration/chunk_shape"}). In particular, this holds
-	 * also for keys starting with {@code "attributes/"}.
-	 * <p>
-	 * TODO: Certain N5 attributes are translated to the corresponding Zarr attributes.
-	 *  <ul>
-	 *      <li>"dimensions":</li>
-	 *      <li>"blockSize":</li>
-	 *      <li>"dataType":</li>
-	 *      <li>"compression":</li>
-	 *  </ul>
-	 * <p>
-	 * Otherwise, {@code key} is considered to be user metadata and the
-	 * insertion path is {@code "attributes/" + key}.
+	 * TODO
 	 *
-	 * @param root
-	 * 		root element
-	 * @param key
-	 * 		normalized attribute path
-	 * @param attribute
-	 * 		attribute value
-	 * @param <T>
-	 *
-	 * @return
+	 * @param path
+	 * @param attributes
+	 * @throws N5IOException
 	 */
-	private <T> JsonElement insertAttribute(
-			JsonElement root,
-			final String key,
-			final T attribute) {
-
-		// TODO: N5 attribute mapping, OR
-		//       inline and move javadoc to #insertionPath.
-		return GsonUtils.insertAttribute(root, insertionPath(key), attribute, gson);
-	}
-
-	private static String insertionPath(String key) {
-
-		if (key.startsWith("/"))
-			key = key.substring(1);
-
-		final String k = key + "/";
-		for (final String prefix : prefixes)
-			if (k.startsWith(prefix))
-				return key;
-		return ATTRIBUTES_KEY + "/" + key;
-	}
-
-	private static final String[] prefixes = new String[] {
-			ZARR_FORMAT_KEY + "/",
-			ATTRIBUTES_KEY + "/",
-			NODE_TYPE_KEY + "/",
-			SHAPE_KEY + "/",
-			FILL_VALUE_KEY + "/",
-			DATA_TYPE_KEY + "/",
-			CHUNK_GRID_KEY + "/",
-			CHUNK_KEY_ENCODING_KEY + "/",
-			DIMENSION_NAMES_KEY + "/",
-			CODECS_KEY + "/",
-	};
-
-	@Override
-	public void setAttributes(
+	public void setRawAttributes(
 			final N5DirectoryPath path,
 			final Map<String, ?> attributes) throws N5IOException {
 
@@ -262,9 +237,43 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			return;
 
 		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
-			root = insertAttribute(root, N5URI.normalizeAttributePath(attribute.getKey()), attribute.getValue());
+			root = insertAttribute(root, attribute.getKey(), attribute.getValue());
 
 		store.writeAttributesJson(path, ZARR_KEY, root, gson);
+	}
+
+	@Override
+	public void setAttributes(
+			final N5DirectoryPath path,
+			final Map<String, ?> attributes) throws N5IOException {
+
+		final JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
+		if (root == null || !root.isJsonObject())
+			throw new N5IOException(String.format("Directory does not exist: %s", path));
+		final JsonObject rootObj = root.getAsJsonObject();
+
+		if (attributes == null || attributes.isEmpty())
+			return;
+
+		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
+		if ( attrRoot == null )
+			attrRoot = new JsonObject();
+
+		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
+			attrRoot = insertAttribute(attrRoot, attribute.getKey(), attribute.getValue());
+
+		if (attrRoot != rootObj.get(ATTRIBUTES_KEY))
+			rootObj.add(ATTRIBUTES_KEY, attrRoot);
+
+		store.writeAttributesJson(path, ZARR_KEY, root, gson);
+	}
+
+	private <T> JsonElement insertAttribute(
+			JsonElement root,
+			final String key,
+			final T attribute) {
+
+		return GsonUtils.insertAttribute(root, N5URI.normalizeAttributePath(key), attribute, gson);
 	}
 
 	@Override
@@ -276,8 +285,15 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		if (root == null)
 			return false;
 
-		final String insertionPath = insertionPath(N5URI.normalizeAttributePath(attributePath));
-		if (null != GsonUtils.removeAttribute(root, insertionPath)) {
+		final JsonObject rootObj = root.getAsJsonObject();
+		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
+		if ( attrRoot == null )
+			return false;
+
+		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
+		if (null != GsonUtils.removeAttribute(attrRoot, normalizeAttributePath)) {
+			if (attrRoot.isJsonObject() && attrRoot.getAsJsonObject().isEmpty())
+				rootObj.remove(ATTRIBUTES_KEY);
 			store.writeAttributesJson(path, ZARR_KEY, root, gson);
 			return true;
 		}
@@ -292,19 +308,27 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			final Class<T> clazz) throws N5Exception {
 
 		final JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (root == null)
+		if (root == null || !root.isJsonObject())
 			return null;
 
-		final String insertionPath = insertionPath(N5URI.normalizeAttributePath(attributePath));
+		final JsonObject rootObj = root.getAsJsonObject();
+		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
+		if ( attrRoot == null )
+			return null;
+
+		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
 		final T obj;
 		try {
-			obj = GsonUtils.removeAttribute(root, insertionPath, clazz, gson);
+			obj = GsonUtils.removeAttribute(attrRoot, normalizeAttributePath, clazz, gson);
 		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
 			throw new N5ClassCastException(e);
 		}
 
-		if (obj != null)
+		if (obj != null) {
+			if (attrRoot.isJsonObject() && attrRoot.getAsJsonObject().isEmpty())
+				rootObj.remove(ATTRIBUTES_KEY);
 			store.writeAttributesJson(path, ZARR_KEY, root, gson);
+		}
 
 		return obj;
 	}

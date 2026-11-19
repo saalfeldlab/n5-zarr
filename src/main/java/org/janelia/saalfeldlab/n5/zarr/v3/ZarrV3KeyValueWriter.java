@@ -2,10 +2,11 @@ package org.janelia.saalfeldlab.n5.zarr.v3;
 
 import com.google.gson.GsonBuilder;
 import org.janelia.saalfeldlab.n5.CachedGsonKeyValueN5Writer;
+import org.janelia.saalfeldlab.n5.KeyValueRoot;
 import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
+import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.N5Writer;
-import org.janelia.saalfeldlab.n5.KeyValueRoot;
 
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ZARR_FORMAT_KEY;
 
@@ -59,6 +60,6 @@ public class ZarrV3KeyValueWriter extends ZarrV3KeyValueReader implements Cached
 	public void setVersion() throws N5Exception {
 
 		if (!ZARR_3_VERSION.equals(getVersion()))
-			setAttribute("/", ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());;
+			store.setRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());
 	}
 }
