@@ -40,7 +40,7 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 
 	protected final KeyValueRoot keyValueRoot;
 	protected final HierarchyStore metaStore;
-	protected final ContainerDialect store;
+	protected final ZarrV3Dialect store;
 	protected final boolean cacheMeta;
 
 
@@ -175,13 +175,7 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 	@Override
 	public Version getVersion() throws N5Exception {
 
-		return getVersion("/");
-	}
-
-	protected Version getVersion(final String path) throws N5Exception {
-
-		final N5DirectoryPath root = N5DirectoryPath.of(path);
-		final Integer v = store.getAttribute(root, ZARR_FORMAT_KEY, Integer.class);
+		final Integer v = store.getRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, Integer.class);
 		return v == null ? NO_VERSION : new ZarrVersion(v);
 	}
 
