@@ -35,10 +35,21 @@ public enum ZarrV3DataType {
 		return valueOf(dataType.toString().toLowerCase());
 	}
 
+	/**
+	 * Encodes one element of the fill value, big-endian.
+	 *
+	 * @param fill_value
+	 *            the fill value as in zarr.json, or {@code null} for 0
+	 * @return the bytes of one element
+	 */
 	public byte[] createFillBytes(final String fill_value) {
 
 		final byte[] fillBytes = new byte[nBytes];
 		final ByteBuffer fillBuffer = ByteBuffer.wrap(fillBytes);
+
+		// a missing fill value is 0
+		if (fill_value == null)
+			return fillBytes;
 
 		if (fill_value.equals("NaN")) {
 			if (nBytes == 8) {
