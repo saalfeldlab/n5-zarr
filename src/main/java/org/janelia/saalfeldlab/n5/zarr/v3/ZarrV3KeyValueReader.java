@@ -39,8 +39,8 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 	protected String dimensionSeparator = DEFAULT_DIMENSION_SEPARATOR;
 
 	protected final KeyValueRoot keyValueRoot;
-	protected final HierarchyStore metaStore;
-	protected final ZarrV3Dialect store;
+	protected final HierarchyStore hierarchyStore;
+	protected final ZarrV3Dialect containerDialect;
 	protected final boolean cacheMeta;
 
 
@@ -110,9 +110,9 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 
 		this.keyValueRoot = keyValueRoot;
 		this.cacheMeta = cacheMeta;
-		this.metaStore = createHierarchyStore(keyValueRoot, cacheMeta);
+		this.hierarchyStore = createHierarchyStore(keyValueRoot, cacheMeta);
 		final Gson gson = addTypeAdapters(gsonBuilder).create();
-		this.store = new ZarrV3Dialect(metaStore, gson);
+		this.containerDialect = new ZarrV3Dialect(hierarchyStore, gson);
 
 		boolean versionFound = false;
 		if (checkVersion) {
@@ -153,7 +153,7 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 	@Override
 	public ContainerDialect getContainerDialect() {
 
-		return store;
+		return containerDialect;
 	}
 
 	@Override
@@ -175,7 +175,7 @@ public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 	@Override
 	public Version getVersion() throws N5Exception {
 
-		final Integer v = store.getRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, Integer.class);
+		final Integer v = containerDialect.getRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, Integer.class);
 		return v == null ? NO_VERSION : new ZarrVersion(v);
 	}
 

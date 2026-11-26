@@ -60,8 +60,8 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 	public static final String DEFAULT_DIMENSION_SEPARATOR = ".";
 
 	protected final KeyValueRoot keyValueRoot;
-	protected final HierarchyStore metaStore;
-	protected final ContainerDialect store;
+	protected final HierarchyStore hierarchyStore;
+	protected final ContainerDialect containerDialect;
 	protected final boolean cacheMeta;
 
 	protected final Map<DatasetAttributes, ZarrDatasetAttributes> datasetAttributesMap = new ConcurrentHashMap<>();
@@ -123,9 +123,9 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 
 		this.keyValueRoot = keyValueRoot;
 		this.cacheMeta = cacheMeta;
-		this.metaStore = createHierarchyStore(keyValueRoot, cacheMeta);
+		this.hierarchyStore = createHierarchyStore(keyValueRoot, cacheMeta);
 		final Gson gson = registerGson(gsonBuilder);
-		this.store = new ZarrV2Dialect(metaStore, gson, mapN5DatasetAttributes, mergeAttributes);
+		this.containerDialect = new ZarrV2Dialect(hierarchyStore, gson, mapN5DatasetAttributes, mergeAttributes);
 		this.mapN5DatasetAttributes = mapN5DatasetAttributes;
 		this.mergeAttributes = mergeAttributes;
 
@@ -231,7 +231,7 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 	@Override
 	public ContainerDialect getContainerDialect() {
 
-		return store;
+		return containerDialect;
 	}
 
 	@Override
@@ -249,7 +249,7 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 	public Version getVersion() throws N5Exception {
 
 		final N5DirectoryPath root = N5DirectoryPath.of("");
-		final Integer v = store.getAttribute(root, ZARR_FORMAT_KEY, Integer.class);
+		final Integer v = containerDialect.getAttribute(root, ZARR_FORMAT_KEY, Integer.class);
 		return v == null ? NO_VERSION : new ZarrVersion(v);
 	}
 
@@ -264,7 +264,7 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 	 */
 	@Override
 	public ZarrDatasetAttributes getDatasetAttributes(final String pathName) throws N5Exception {
-		return (ZarrDatasetAttributes) store.getDatasetAttributes(N5DirectoryPath.of(pathName));
+		return (ZarrDatasetAttributes) containerDialect.getDatasetAttributes(N5DirectoryPath.of(pathName));
 	}
 
 	@Override
