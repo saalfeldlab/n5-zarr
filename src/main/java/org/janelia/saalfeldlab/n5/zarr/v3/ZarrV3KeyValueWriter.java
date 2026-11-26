@@ -60,6 +60,6 @@ public class ZarrV3KeyValueWriter extends ZarrV3KeyValueReader implements Cached
 	public void setVersion() throws N5Exception {
 
 		if (!ZARR_3_VERSION.equals(getVersion()))
-			store.setRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());
+			containerDialect.setRawAttribute(N5DirectoryPath.of(""), ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());
 	}
 }
