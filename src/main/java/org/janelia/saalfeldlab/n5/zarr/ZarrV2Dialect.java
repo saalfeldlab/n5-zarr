@@ -19,6 +19,7 @@ import org.janelia.saalfeldlab.n5.GsonUtils;
 import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
+import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.N5URI;
@@ -177,65 +178,47 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return store.listDirectories(group);
 	}
 
+	/**
+	 * Read the attributes file {@code filename} in {@code path}, and require
+	 * it to be a json object.
+	 *
+	 * @return the attributes, or {@code null} if the file does not exist
+	 *
+	 * @throws N5JsonParseException
+	 * 		if the file cannot be parsed as json, or is json but not an object
+	 */
+	private JsonObject readAttributesJsonObject(final N5DirectoryPath path, final String filename)
+			throws N5IOException, N5JsonParseException {
+
+		return GsonUtils.asJsonObject(
+				store.readAttributesJson(path, filename, gson),
+				() -> path.resolve(filename).normalPath());
+	}
+
 	// NB: does not do any attribute mapping
 	@Override
-	public JsonElement getAttributes(final N5DirectoryPath path) throws N5IOException {
+	public JsonObject getAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
 		if (mergeAttributes) {
-			final JsonElement zgroup = store.readAttributesJson(path, ZGROUP_FILE, gson);
-			final JsonElement zarray = store.readAttributesJson(path, ZARRAY_FILE, gson);
+			final JsonObject zgroup = readAttributesJsonObject(path, ZGROUP_FILE);
+			final JsonObject zarray = readAttributesJsonObject(path, ZARRAY_FILE);
 			if (zgroup == null && zarray == null) {
 				return null;
 			}
-			final JsonElement zattrs = store.readAttributesJson(path, ZATTRS_FILE, gson);
-			return combineAll(zgroup, zarray, zattrs);
+			final JsonObject zattrs = readAttributesJsonObject(path, ZATTRS_FILE);
+			final JsonObject merged = new JsonObject();
+			for (final JsonObject obj : new JsonObject[] {zgroup, zarray, zattrs})
+				if (obj != null)
+					obj.asMap().forEach(merged::add);
+			return merged;
 		} else {
-			return store.readAttributesJson(path, ZATTRS_FILE, gson);
+			// NB: Lenient. Returns the .zattrs attributes even if path is
+			// neither a group (no .zgroup) nor a dataset (no .zarray).
+			final JsonObject json = readAttributesJsonObject(path, ZATTRS_FILE);
+			if (json == null)
+				return (groupExists(path) || datasetExists(path)) ? new JsonObject() : null;
+			return json;
 		}
-	}
-
-	/**
-	 * Returns one {@link JsonElement} that (attempts to) combine all passed
-	 * json elements. The returned instance is not a deep copy. The arguments
-	 * may be modified!
-	 * <p>
-	 * If all {@code elements} are {@code null}, {@code null} is returned.
-	 * Otherwise, the base element is a deep copy of the first non-null element.
-	 * The remaining {@code elements} are combined into the base element one by
-	 * one:
-	 * <p>
-	 * The base element is returned if two arguments can not be combined. The
-	 * two arguments may be combined if they are both {@link JsonObject}s or
-	 * both {@link JsonArray}s.
-	 * <p>
-	 * If both arguments are {@link JsonObject}s, every key-value pair in the
-	 * add argument is added to the base argument, overwriting any duplicate
-	 * keys. If both arguments are {@link JsonArray}s, the add argument is
-	 * concatenated to the base argument.
-	 *
-	 * @param elements
-	 * 		an array of json elements
-	 *
-	 * @return a new, combined element
-	 */
-	private static JsonElement combineAll(final JsonElement... elements) {
-
-		JsonElement base = null;
-		for (final JsonElement element : elements) {
-			if (element != null) {
-				final JsonElement add = element;
-				if (base == null) {
-					base = add;
-				} else if (base.isJsonObject() && add.isJsonObject()) {
-					final JsonObject baseObj = base.getAsJsonObject();
-					add.getAsJsonObject().asMap().forEach(baseObj::add);
-				} else if (base.isJsonArray() && add.isJsonArray()) {
-					final JsonArray baseArr = base.getAsJsonArray();
-					baseArr.addAll(add.getAsJsonArray());
-				} // else: trying to combine incompatible JsonElements
-			}
-		}
-		return base;
 	}
 
 	@Override

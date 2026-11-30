@@ -12,6 +12,7 @@ import org.janelia.saalfeldlab.n5.GsonUtils;
 import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
+import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.N5URI;
@@ -161,35 +162,49 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	}
 
 	/**
-	 * Returns the contents of "zarr.json" in the given {@code path} as a {@code JsonElement},
-	 * or {@code null} if the requested "zarr.json" does not exist.
+	 * Returns the contents of "zarr.json" in the given {@code path} as a
+	 * {@code JsonObject}, or {@code null} if the requested "zarr.json" does
+	 * not exist.
 	 * <p>
-	 * This returns the raw attributes tree, not processed in any way. In particular
+	 * This returns the raw attributes tree, not processed in any way.
+	 * In particular
 	 * <ul>
 	 * <li>User attributes are nested under the "attributes/" path.</li>
-	 * <li>Dataset dimensions etc. are not re-ordered to conform to imglib2/n5 convention (F-Order).</li>
+	 * <li>Dataset dimensions etc. are not re-ordered to conform to
+	 * imglib2/n5 convention (F-Order).</li>
 	 * </ul>
 	 *
 	 * @param path
 	 * 		the path of the group or dataset for which to read the attributes.
 	 *
-	 * @return the attributes as a json element, or {@code null} if the attributes file does not exist
+	 * @return the attributes as a json object, or {@code null} if the
+	 * 		attributes file does not exist
 	 *
 	 * @throws N5IOException
-	 * 		if an error occurs while reading the attributes
+	 * 		if "zarr.json" cannot be read
+	 * @throws N5JsonParseException
+	 * 		if "zarr.json" is empty, or cannot be parsed as json,
+	 * 		or is json but not an object (an array, a primitive, or
+	 * 		{@code null}).
 	 */
-	public JsonElement getRawAttributes(final N5DirectoryPath path) throws N5IOException {
+	public JsonObject getRawAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
-		return store.readAttributesJson(path, ZARR_KEY, gson);
+		return GsonUtils.asJsonObject(
+				store.readAttributesJson(path, ZARR_KEY, gson),
+				() -> path.resolve(ZARR_KEY).normalPath());
 	}
 
 	@Override
-	public JsonElement getAttributes(final N5DirectoryPath path) throws N5IOException {
+	public JsonObject getAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
-		final JsonElement json = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (json == null || !json.isJsonObject())
+		final JsonObject json = getRawAttributes(path);
+		if (json == null)
 			return null;
-		return json.getAsJsonObject().get(ATTRIBUTES_KEY);
+		final JsonObject attrs = GsonUtils.asJsonObject(json.get(ATTRIBUTES_KEY),
+				() -> "\"" + ATTRIBUTES_KEY + "\" of " + path.resolve(ZARR_KEY).normalPath());
+		if (attrs == null)
+			return new JsonObject();
+		return attrs;
 	}
 
 	/**
