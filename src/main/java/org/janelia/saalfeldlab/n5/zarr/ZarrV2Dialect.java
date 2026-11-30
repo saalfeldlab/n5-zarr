@@ -3,6 +3,7 @@ package org.janelia.saalfeldlab.n5.zarr;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonIOException;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -96,14 +97,14 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			final N5DirectoryPath path,
 			final String filename,
 			final String normalizedAttributePath,
-			final Type type) throws N5IOException, N5ClassCastException {
+			final Type type) throws N5IOException, N5JsonParseException, N5ClassCastException {
 
-		final JsonElement root = store.readAttributesJson(path, filename, gson);
+		final JsonObject root = readAttributesJsonObject(path, filename);
 
 		try {
 			return GsonUtils.readAttribute(root, normalizedAttributePath, type, gson);
-		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
-			if (normalizedAttributePath.equals("filters") && root.getAsJsonObject().get("filters").isJsonNull()) {
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+			if (normalizedAttributePath.equals("filters") && root.get("filters").isJsonNull()) {
 				return (T) Collections.EMPTY_LIST;
 			}
 			throw new N5ClassCastException(e);
@@ -120,7 +121,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	public <T> T getAttribute(
 			final N5DirectoryPath path,
 			final String attributePath,
-			final Type type) throws N5IOException, N5ClassCastException {
+			final Type type) throws N5IOException, N5JsonParseException, N5ClassCastException {
 
 		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
 

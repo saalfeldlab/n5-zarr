@@ -937,13 +937,4 @@ public class N5ZarrTest extends AbstractN5Test {
 		}
 	}
 
-	@Test
-	@Override
-	@Ignore
-	public void testRootLeaves() {
-
-		// This tests serializing primitives, and arrays at the root of an n5's attributes,
-		// since .zattrs must be a json object, this would test invalide behavior for zarr,
-		// therefore this test is ignored.
-	}
 }

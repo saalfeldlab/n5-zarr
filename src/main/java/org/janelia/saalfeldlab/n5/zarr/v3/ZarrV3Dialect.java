@@ -2,6 +2,7 @@ package org.janelia.saalfeldlab.n5.zarr.v3;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
 import java.lang.reflect.Type;
@@ -75,26 +76,40 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	}
 
 	/**
-	 * TODO
+	 * Read an attribute from the raw contents of "zarr.json" in the given
+	 * {@code path} (see {@link #getRawAttributes}). User attributes are under
+	 * the "attributes/" path.
 	 *
 	 * @param path
+	 * 		group or dataset path
 	 * @param key
+	 * 		attribute path, relative to the root of "zarr.json"
 	 * @param type
-	 * @return
+	 * 		attribute Type (use this for specifying generic types)
 	 * @param <T>
+	 * 		the attribute type
+	 *
+	 * @return the attribute, or {@code null} if "zarr.json" or the attribute
+	 * 		does not exist
+	 *
 	 * @throws N5IOException
+	 * 		if "zarr.json" cannot be read
+	 * @throws N5JsonParseException
+	 * 		if "zarr.json" is empty, or cannot be parsed as json, or is json
+	 * 		but not an object
 	 * @throws N5ClassCastException
+	 * 		if the attribute exists but is not of the specified {@code type}
 	 */
 	public <T> T getRawAttribute(
 			final N5DirectoryPath path,
 			final String key,
-			final Type type) throws N5IOException, N5ClassCastException {
+			final Type type) throws N5IOException, N5JsonParseException, N5ClassCastException {
 
-		final JsonElement attributes = store.readAttributesJson(path, ZARR_KEY, gson);
+		final JsonObject attributes = getRawAttributes(path);
 		final String normalizedKey = N5URI.normalizeAttributePath(key);
 		try {
 			return GsonUtils.readAttribute(attributes, normalizedKey, type, gson);
-		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
 			throw new N5ClassCastException(e);
 		}
 	}
@@ -103,13 +118,13 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	public <T> T getAttribute(
 			final N5DirectoryPath path,
 			final String key,
-			final Type type) throws N5IOException, N5ClassCastException {
+			final Type type) throws N5IOException, N5JsonParseException, N5ClassCastException {
 
-		final JsonElement attributes = getAttributes(path);
+		final JsonObject attributes = getAttributes(path);
 		final String normalizedKey = N5URI.normalizeAttributePath(key);
 		try {
 			return GsonUtils.readAttribute(attributes, normalizedKey, type, gson);
-		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
 			throw new N5ClassCastException(e);
 		}
 	}
