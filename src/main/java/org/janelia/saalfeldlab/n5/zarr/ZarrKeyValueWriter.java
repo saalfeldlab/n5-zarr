@@ -1,5 +1,8 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.janelia.saalfeldlab.n5.CachedGsonKeyValueN5Writer;

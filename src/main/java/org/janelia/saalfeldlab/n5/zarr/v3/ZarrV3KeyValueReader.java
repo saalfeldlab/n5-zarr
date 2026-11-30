@@ -17,20 +17,20 @@ import org.janelia.saalfeldlab.n5.NameConfigAdapter;
 import org.janelia.saalfeldlab.n5.KeyValueRoot;
 import org.janelia.saalfeldlab.n5.HierarchyStore;
 import org.janelia.saalfeldlab.n5.codec.CodecInfo;
-import org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZarrVersion;
+import org.janelia.saalfeldlab.n5.zarr.ZarrVersion;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkAttributes;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkGrid;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo.ZarrTransposeOrder;
 import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo.ZarrTransposeOrderAdapter;
 
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ZARR_FORMAT_KEY;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_3_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 public class ZarrV3KeyValueReader implements CachedGsonKeyValueN5Reader {
 
 	protected final Map<DatasetAttributes, ZarrV3DatasetAttributes> datasetAttributesMap = new ConcurrentHashMap<>();
 
-	public static final ZarrVersion ZARR_3_VERSION = new ZarrVersion(3);
 
 	public static final String ZARR_KEY = "zarr.json";
 

@@ -8,7 +8,8 @@ import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.N5Writer;
 
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ZARR_FORMAT_KEY;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_3_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 /**
  * Zarr v3 {@link N5Writer} implementation.

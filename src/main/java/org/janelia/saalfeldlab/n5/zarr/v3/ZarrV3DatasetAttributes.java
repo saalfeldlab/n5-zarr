@@ -1,5 +1,8 @@
 package org.janelia.saalfeldlab.n5.zarr.v3;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_3_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import java.lang.reflect.Type;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -53,7 +56,6 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 	public static final String DIMENSION_NAMES_KEY = "dimension_names";
 	public static final String CODECS_KEY = "codecs";
 
-	public static final int FORMAT = 3;
 
 	public static final String[] REQUIRED_KEYS = new String[]{
 			ZARR_FORMAT_KEY, NODE_TYPE_KEY,
@@ -390,7 +392,7 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 
 	public int getZarrFormat() {
 
-		return FORMAT;
+		return ZARR_3_VERSION.getMajor();
 	}
 
 	public String getFillValue() {
@@ -426,7 +428,7 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 			final JsonObject obj = json.getAsJsonObject();
 			try {
 				final int zarrFormat = obj.get(ZARR_FORMAT_KEY).getAsInt();
-				if (zarrFormat != FORMAT)
+				if (zarrFormat != ZARR_3_VERSION.getMajor())
 					return null;
 
 				final CodecParser parsedCodecs = new CodecParser(context.deserialize(obj.get(CODEC_KEY), CodecInfo[].class));

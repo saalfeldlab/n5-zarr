@@ -1,5 +1,8 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.util.Map;
@@ -26,32 +29,6 @@ import static org.janelia.saalfeldlab.n5.zarr.ZarrDatasetAttributes.createZArray
  * @author John Bogovic
  */
 public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
-
-	public static class ZarrVersion extends Version {
-
-		public ZarrVersion(final int major) {
-			super(major, 0, 0);
-		}
-
-		@Override
-		public boolean isCompatible(final Version version) {
-
-			// NB: Override Version.isCompatible because
-			// Zarr v2 is only compatible with v2, and
-			// Zarr v3 is only compatible with v3.
-
-			// We are always compatible with NO_VERSION (uninitialized container)
-			if (NO_VERSION.equals(version))
-				return true;
-
-			// TODO should we also check (version instanceof ZarrVersion)?
-			return version.getMajor() == this.getMajor();
-		}
-	}
-
-
-	public static final ZarrVersion ZARR_2_VERSION = new ZarrVersion(2);
-	public static final String ZARR_FORMAT_KEY = "zarr_format";
 
 	public static final String ZARRAY_FILE = ".zarray";
 	public static final String ZATTRS_FILE = ".zattrs";

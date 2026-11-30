@@ -70,7 +70,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		this.mergeAttributes = mergeAttributes;
 
 		groupAttr = new JsonObject();
-		groupAttr.add(ZarrKeyValueReader.ZARR_FORMAT_KEY, new JsonPrimitive(N5ZarrReader.VERSION.getMajor()));
+		groupAttr.add(ZarrVersion.ZARR_FORMAT_KEY, new JsonPrimitive(ZarrVersion.ZARR_2_VERSION.getMajor()));
 	}
 
 	@Override
@@ -340,7 +340,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			// extract and write zgroup attributes
 			store.writeAttributesJson(path,
 					ZGROUP_FILE,
-					extract(obj, ZArrayAttributes.zarrFormatKey),
+					extract(obj, ZarrVersion.ZARR_FORMAT_KEY),
 					gson);
 		}
 

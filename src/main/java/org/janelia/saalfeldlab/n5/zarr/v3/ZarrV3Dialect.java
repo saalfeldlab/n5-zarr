@@ -23,7 +23,8 @@ import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3KeyValueReader.ZARR_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ATTRIBUTES_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.NODE_TYPE_KEY;
 import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.NodeType.GROUP;
-import static org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3Node.ZARR_FORMAT_KEY;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_3_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 /**
  * {@code ContainerDialect} for Zarr v3.
@@ -51,7 +52,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		this.gson = gson;
 
 		groupAttr = new JsonObject();
-		groupAttr.addProperty(ZarrV3Node.ZARR_FORMAT_KEY, ZarrV3KeyValueReader.ZARR_3_VERSION.getMajor());
+		groupAttr.addProperty(ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());
 		groupAttr.addProperty(NODE_TYPE_KEY, ZarrV3Node.NodeType.GROUP.toString());
 	}
 

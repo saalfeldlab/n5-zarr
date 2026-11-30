@@ -1,5 +1,7 @@
 package org.janelia.saalfeldlab.n5.zarr.v3;
 
+import org.janelia.saalfeldlab.n5.zarr.ZarrVersion;
+
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -302,14 +304,14 @@ public class ZarrV3Test extends AbstractN5Test {
 		try (final N5Writer writer = createTempN5Writer()) {
 
 			final Version n5Version = writer.getVersion();
-			assertEquals(n5Version, ZarrV3KeyValueReader.ZARR_3_VERSION);
+			assertEquals(n5Version, ZarrVersion.ZARR_3_VERSION);
 
 			// zarr_format is a top-level key of zarr.json, not a user attribute
 			((ZarrV3Dialect)((GsonKeyValueN5Writer)writer).getContainerDialect()).setRawAttribute(N5DirectoryPath.of(""),
-					ZarrV3Node.ZARR_FORMAT_KEY, ZarrV3KeyValueReader.ZARR_3_VERSION.getMajor() + 1);
+					ZarrVersion.ZARR_FORMAT_KEY, ZarrVersion.ZARR_3_VERSION.getMajor() + 1);
 
 			final Version version = writer.getVersion();
-			assertFalse(ZarrV3KeyValueReader.ZARR_3_VERSION.isCompatible(version));
+			assertFalse(ZarrVersion.ZARR_3_VERSION.isCompatible(version));
 
 			// check that writer creation fails for incompatible version
 			assertThrows(N5Exception.N5IOException.class, () -> createTempN5Writer(writer.getURI().toString()));

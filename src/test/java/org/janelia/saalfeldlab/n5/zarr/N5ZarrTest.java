@@ -314,12 +314,12 @@ public class N5ZarrTest extends AbstractN5Test {
 		try (final N5Writer writer = createTempN5Writer()) {
 
 			final Version n5Version = writer.getVersion();
-			assertEquals(n5Version, N5ZarrReader.VERSION);
+			assertEquals(n5Version, ZarrVersion.ZARR_2_VERSION);
 
-			writer.setAttribute("/", N5ZarrReader.ZARR_FORMAT_KEY, N5ZarrReader.VERSION.getMajor() + 1);
+			writer.setAttribute("/", ZarrVersion.ZARR_FORMAT_KEY, ZarrVersion.ZARR_2_VERSION.getMajor() + 1);
 
 			final Version version = writer.getVersion();
-			assertFalse(N5ZarrReader.VERSION.isCompatible(version));
+			assertFalse(ZarrVersion.ZARR_2_VERSION.isCompatible(version));
 
 			// check that writer creation fails for incompatible version
 			assertThrows(N5Exception.N5IOException.class, () -> createTempN5Writer(writer.getURI().toString()));

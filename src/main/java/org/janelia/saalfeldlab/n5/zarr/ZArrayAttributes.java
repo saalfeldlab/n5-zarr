@@ -1,5 +1,7 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -31,7 +33,6 @@ import com.google.gson.reflect.TypeToken;
  */
 public class ZArrayAttributes {
 
-	public static final String zarrFormatKey = "zarr_format";
 	public static final String shapeKey = "shape";
 	public static final String chunksKey = "chunks";
 	public static final String dTypeKey = "dtype";
@@ -42,10 +43,10 @@ public class ZArrayAttributes {
 	public static final String dimensionSeparatorKey = "dimension_separator";
 
 	public static final String[] requiredKeys = new String[]{
-		zarrFormatKey, shapeKey, chunksKey, dTypeKey, compressorKey, fillValueKey, filtersKey
+		ZARR_FORMAT_KEY, shapeKey, chunksKey, dTypeKey, compressorKey, fillValueKey, filtersKey
 	};
 
-	public static final String[] allKeys = new String[] { zarrFormatKey, shapeKey, chunksKey, dTypeKey, compressorKey,
+	public static final String[] allKeys = new String[] { ZARR_FORMAT_KEY, shapeKey, chunksKey, dTypeKey, compressorKey,
 			fillValueKey, filtersKey, orderKey, dimensionSeparatorKey
 	};
 
@@ -178,7 +179,7 @@ public class ZArrayAttributes {
 
 		final HashMap<String, Object> map = new HashMap<>();
 
-		map.put(zarrFormatKey, zarr_format);
+		map.put(ZARR_FORMAT_KEY, zarr_format);
 		map.put(shapeKey, shape);
 		map.put(chunksKey, chunks);
 		map.put(dTypeKey, dtype.toString());
@@ -227,7 +228,7 @@ public class ZArrayAttributes {
 				final DType dType = new DType(typestr, filters);
 
 				return new ZArrayAttributes(
-						obj.get("zarr_format").getAsInt(),
+						obj.get(ZARR_FORMAT_KEY).getAsInt(),
 						context.deserialize( obj.get("shape"), long[].class),
 						context.deserialize( obj.get("chunks"), int[].class),
 						dType, // fix
@@ -246,7 +247,7 @@ public class ZArrayAttributes {
 
 			final JsonObject jsonObject = new JsonObject();
 
-			jsonObject.addProperty("zarr_format", src.getZarrFormat());
+			jsonObject.addProperty(ZARR_FORMAT_KEY, src.getZarrFormat());
 			jsonObject.add("shape", context.serialize(src.getShape()));
 			jsonObject.add("chunks", context.serialize(src.getChunks()));
 			jsonObject.add("dtype", context.serialize(src.getDType().toString()));

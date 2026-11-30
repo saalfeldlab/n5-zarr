@@ -12,6 +12,8 @@ import org.janelia.saalfeldlab.n5.zarr.codec.PaddedRawBlockCodecInfo;
 
 import java.nio.ByteOrder;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
+
 /**
  * @author Stephan Saalfeld &lt;saalfelds@janelia.hhmi.org&gt;
  *
@@ -182,7 +184,7 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 		}
 
 		final ZArrayAttributes zArrayAttributes = new ZArrayAttributes(
-				N5ZarrReader.VERSION.getMajor(),
+				ZARR_2_VERSION.getMajor(),
 				shape,
 				chunks,
 				dType,

@@ -11,8 +11,6 @@ import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
  */
 public class N5ZarrReader extends ZarrKeyValueReader {
 
-	protected static Version VERSION = new Version(2, 0, 0);
-
 	/**
 	 * Opens an {@link N5ZarrReader} at a given base path with a custom
 	 * {@link GsonBuilder} to support custom attributes.
