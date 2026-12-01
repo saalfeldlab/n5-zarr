@@ -17,6 +17,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.StringJoiner;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.DataType;
@@ -289,5 +292,75 @@ public class ZarrV2DialectTest {
 		for (int i = 0; i < 2; i++)
 			for (final String[] c : malformed)
 				assertThrows(c[0], N5JsonParseException.class, () -> dialect.groupExists(N5DirectoryPath.of(c[0])));
+	}
+
+	/**
+	 * Lists the top-level attributes, with their inferred class. (With
+	 * mergeAttributes, these include the .zgroup attributes.)
+	 */
+	@Test
+	public void testListAttributes() throws IOException {
+
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("group", ZATTRS_FILE, "{\"a\":1,\"b\":\"x\",\"c\":[1.5]}");
+		final Map<String, Class<?>> expected = new HashMap<>();
+		expected.put("zarr_format", long.class);
+		expected.put("a", long.class);
+		expected.put("b", String.class);
+		expected.put("c", double[].class);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertEquals(expected, dialect.listAttributes(N5DirectoryPath.of("group")));
+	}
+
+	/**
+	 * A path that is not a group or dataset has no attributes: an empty map.
+	 */
+	@Test
+	public void testListAttributesOfNonNode() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("nometadata"));
+		writeFile("zattrsOnly", ZATTRS_FILE, "{\"foo\":1}");
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String path : new String[]{"missing", "afile", "afile/deeper", "nometadata", "zattrsOnly"})
+				assertEquals(path, Collections.emptyMap(), dialect.listAttributes(N5DirectoryPath.of(path)));
+	}
+
+	/**
+	 * A .zattrs that cannot be read is an IO error.
+	 */
+	@Test
+	public void testListAttributesUnreadable() throws IOException {
+
+		writeFile("zattrsIsDir", ZGROUP_FILE, "{\"zarr_format\":2}");
+		Files.createDirectories(root.resolve("zattrsIsDir").resolve(ZATTRS_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zattrsIsDir", () -> dialect.listAttributes(N5DirectoryPath.of("zattrsIsDir")));
+	}
+
+	/**
+	 * A .zattrs that cannot be parsed as json, or is json but not an object,
+	 * is a parse error.
+	 */
+	@Test
+	public void testListAttributesMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"primitive", "42"},
+				{"jsonnull", "null"}};
+		for (final String[] c : malformed) {
+			writeFile(c[0], ZGROUP_FILE, "{\"zarr_format\":2}");
+			writeFile(c[0], ZATTRS_FILE, c[1]);
+		}
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.listAttributes(N5DirectoryPath.of(c[0])));
 	}
 }
