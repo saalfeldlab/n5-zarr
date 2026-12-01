@@ -11,10 +11,11 @@ import org.janelia.saalfeldlab.n5.codec.RawBlockCodecInfo;
 import org.janelia.saalfeldlab.n5.serialization.NameConfig;
 import org.janelia.saalfeldlab.n5.zarr.ZarrDatasetAttributes;
 
+@Deprecated
 @NameConfig.Name(value = PaddedRawBlockCodecInfo.TYPE)
 public class PaddedRawBlockCodecInfo implements BlockCodecInfo {
 
-	public static final String TYPE = "bytes";
+	public static final String TYPE = "pad-bytes";
 
 	@NameConfig.Parameter(value = "endian", optional = true)
 	private final ByteOrder byteOrder;
@@ -28,6 +29,17 @@ public class PaddedRawBlockCodecInfo implements BlockCodecInfo {
 		this(ByteOrder.nativeOrder(), new byte[8]);
 	}
 
+	/**
+	 * @param byteOrder
+	 *            the byte order of the encoded elements
+	 * @param fillBytes
+	 *            one element of the fill value, used to pad cropped blocks
+	 * @deprecated Edge chunks of Zarr datasets are padded with the fill value by a
+	 *             {@link org.janelia.saalfeldlab.n5.codec.PadCodec PadCodec} that runs before
+	 *             any other codec, so this padding only applies when the codec is used
+	 *             directly, outside a dataset.
+	 */
+	@Deprecated
 	public PaddedRawBlockCodecInfo(final ByteOrder byteOrder, final byte[] fillBytes) {
 
 		this.byteOrder = byteOrder;
@@ -40,6 +52,13 @@ public class PaddedRawBlockCodecInfo implements BlockCodecInfo {
 		return TYPE;
 	}
 
+	/**
+	 * @deprecated Not used. Edge chunks of Zarr datasets are padded with the fill value by a
+	 *             {@link org.janelia.saalfeldlab.n5.codec.PadCodec PadCodec} that runs before
+	 *             any other codec, so this padding only applies when the codec is used
+	 *             directly, outside a dataset.
+	 */
+	@Deprecated
 	public <T> BlockCodec<T> create(final ZarrDatasetAttributes attributes, final DataCodec... codecs) {
 
 		DataType dataType = attributes.getDataType();

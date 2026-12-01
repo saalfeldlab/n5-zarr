@@ -15,7 +15,15 @@ import org.janelia.saalfeldlab.n5.readdata.ReadData;
 import org.janelia.saalfeldlab.n5.zarr.DType;
 import org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueWriter;
 
-
+/**
+ * Raw block codecs that pad cropped blocks with a fill value.
+ *
+ * @deprecated Edge chunks of Zarr datasets are padded with the fill value by a
+ *              {@link org.janelia.saalfeldlab.n5.codec.PadCodec PadCodec} that runs before
+ *              any other codec, so this padding only applies when the codec is used
+ *              directly, outside a dataset.
+ */
+@Deprecated
 public class PaddedRawBlockCodecs {
 
 	public static <T> BlockCodec<T> create(
