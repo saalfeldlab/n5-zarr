@@ -426,39 +426,62 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		public ZarrV3DatasetAttributes deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) {
 
 			final JsonObject obj = json.getAsJsonObject();
-			try {
-				final int zarrFormat = obj.get(ZARR_FORMAT_KEY).getAsInt();
-				if (zarrFormat != ZARR_3_VERSION.getMajor())
-					return null;
+			final int zarrFormat = getRequired(obj, ZARR_FORMAT_KEY).getAsInt();
+			if (zarrFormat != ZARR_3_VERSION.getMajor())
+				throw new JsonParseException("Invalid " + ZARR_FORMAT_KEY + ": " + zarrFormat);
 
-				final CodecParser parsedCodecs = new CodecParser(context.deserialize(obj.get(CODEC_KEY), CodecInfo[].class));
-				final DatasetCodecInfo[] datasetCodecs = simplifyDatasetCodecs(parsedCodecs.datasetCodecInfos);
-				final BlockCodecInfo blockCodec = parsedCodecs.blockCodecInfo;
-				final DataCodecInfo[] dataCodecs = parsedCodecs.dataCodecInfos;
+			final String nodeType = getRequired(obj, NODE_TYPE_KEY).getAsString();
+			if (!nodeType.equals(NodeType.ARRAY.toString()))
+				throw new JsonParseException("Invalid " + NODE_TYPE_KEY + ": " + obj.get(NODE_TYPE_KEY));
 
-				final String typestr = obj.get(DATA_TYPE_KEY).getAsString();
-				final ZarrV3DataType dataType = ZarrV3DataType.valueOf(typestr.toLowerCase());
+			final CodecInfo[] codecs = context.deserialize(getRequired(obj, CODEC_KEY), CodecInfo[].class);
+			if (Arrays.asList(codecs).contains(null))
+				throw new JsonParseException("Invalid " + CODEC_KEY + ": " + obj.get(CODEC_KEY));
+			final CodecParser parsedCodecs = new CodecParser(codecs);
+			final DatasetCodecInfo[] datasetCodecs = simplifyDatasetCodecs(parsedCodecs.datasetCodecInfos);
+			final BlockCodecInfo blockCodec = parsedCodecs.blockCodecInfo;
+			final DataCodecInfo[] dataCodecs = parsedCodecs.dataCodecInfos;
+			if (blockCodec == null)
+				throw new JsonParseException("Missing array-to-bytes codec in " + CODEC_KEY + ": " + obj.get(CODEC_KEY));
 
-				final long[] dimensions = context.deserialize(obj.get(SHAPE_KEY), long[].class);
-				final String[] dimensionNames = context.deserialize(obj.get(DIMENSION_NAMES_KEY), String[].class);
+			final String typestr = getRequired(obj, DATA_TYPE_KEY).getAsString();
+			final ZarrV3DataType dataType = ZarrV3DataType.valueOf(typestr.toLowerCase());
 
-				ArrayUtils.reverse(dimensions); // c- to f-order
-				ArrayUtils.reverse(dimensionNames); // c- to f-order
+			final long[] dimensions = context.deserialize(getRequired(obj, SHAPE_KEY), long[].class);
+			final String[] dimensionNames = context.deserialize(obj.get(DIMENSION_NAMES_KEY), String[].class);
 
-				final ChunkAttributes chunkAttributes = context.deserialize(obj, ChunkAttributes.class);
-				return new ZarrV3DatasetAttributes(
-						dimensions,
-						chunkAttributes,
-						dataType,
-						obj.get(FILL_VALUE_KEY).getAsString(),
-						dimensionNames,
-						blockCodec,
-						datasetCodecs,
-						dataCodecs);
+			ArrayUtils.reverse(dimensions); // c- to f-order
+			ArrayUtils.reverse(dimensionNames); // c- to f-order
 
-			} catch (final Exception e) {
-				return null;
-			}
+			getRequired(obj, CHUNK_GRID_KEY);
+			getRequired(obj, CHUNK_KEY_ENCODING_KEY);
+			final ChunkAttributes chunkAttributes = context.deserialize(obj, ChunkAttributes.class);
+			if (chunkAttributes.getGrid() == null)
+				throw new JsonParseException("Invalid " + CHUNK_GRID_KEY + ": " + obj.get(CHUNK_GRID_KEY));
+			if (chunkAttributes.getKeyEncoding() == null)
+				throw new JsonParseException("Invalid " + CHUNK_KEY_ENCODING_KEY + ": " + obj.get(CHUNK_KEY_ENCODING_KEY));
+
+			return new ZarrV3DatasetAttributes(
+					dimensions,
+					chunkAttributes,
+					dataType,
+					getRequired(obj, FILL_VALUE_KEY).getAsString(),
+					dimensionNames,
+					blockCodec,
+					datasetCodecs,
+					dataCodecs);
+		}
+
+		/**
+		 * Get the value of a required {@code key}, which must not be missing or
+		 * json {@code null}.
+		 */
+		private static JsonElement getRequired(final JsonObject obj, final String key) throws JsonParseException {
+
+			final JsonElement element = obj.get(key);
+			if (element == null || element.isJsonNull())
+				throw new JsonParseException("Missing " + key);
+			return element;
 		}
 
 		@Override
