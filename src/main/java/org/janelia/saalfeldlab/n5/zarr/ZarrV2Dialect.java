@@ -21,6 +21,7 @@ import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
+import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.N5URI;
@@ -189,9 +190,9 @@ public final class ZarrV2Dialect implements ContainerDialect {
 
 	@Override
 	public String[] list(
-			final N5DirectoryPath group) throws N5IOException {
+			final N5DirectoryPath path) throws N5IOException, N5NoSuchKeyException {
 
-		return store.listDirectories(group);
+		return store.listDirectories(path);
 	}
 
 	/**
