@@ -151,11 +151,22 @@ public final class ZarrV2Dialect implements ContainerDialect {
 
 	@Override
 	public DatasetAttributes getDatasetAttributes(
-			final N5DirectoryPath path) throws N5IOException {
+			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
-		final JsonElement json = store.readAttributesJson(path, ZARRAY_FILE, gson);
-		final ZArrayAttributes zarray = gson.fromJson(json, ZArrayAttributes.class);
-		return zarray != null ? new ZarrDatasetAttributes(zarray) : null;
+		final JsonObject json = readAttributesJsonObject(path, ZARRAY_FILE);
+		if (json == null)
+			return null; // no .zarray: not a dataset
+		try {
+			final ZArrayAttributes zarray = gson.fromJson(json, ZArrayAttributes.class);
+			return new ZarrDatasetAttributes(zarray);
+		} catch (final N5Exception e) {
+			throw e;
+		} catch (final RuntimeException e) {
+			// NB: Invalid values surface as JsonParseException from Gson and
+			// the adapters, but also as arbitrary RuntimeExceptions from
+			// deserializers and the ZarrDatasetAttributes constructor.
+			throw new N5JsonParseException("Invalid dataset attributes in " + path.resolve(ZARRAY_FILE).normalPath(), e);
+		}
 	}
 
 	@Override

@@ -262,11 +262,11 @@ public interface ZarrCompressor {
 			final JsonObject jsonObject = json.getAsJsonObject();
 			final JsonElement jsonId = jsonObject.get("id");
 			if (jsonId == null)
-				return null;
+				throw new JsonParseException("Missing id in compressor: " + json);
 			final String id = jsonId.getAsString();
 			final Class<? extends ZarrCompressor> compressorClass = registry.get(id);
 			if (compressorClass == null)
-				return null;
+				throw new JsonParseException("Unknown compressor id: " + jsonId);
 
 			return context.deserialize(json, compressorClass);
 		}

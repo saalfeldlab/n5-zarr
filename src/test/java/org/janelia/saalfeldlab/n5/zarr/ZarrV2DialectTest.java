@@ -1,0 +1,236 @@
+package org.janelia.saalfeldlab.n5.zarr;
+
+import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZARRAY_FILE;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZATTRS_FILE;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZGROUP_FILE;
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import com.google.gson.GsonBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.StringJoiner;
+import org.janelia.saalfeldlab.n5.ContainerDialect;
+import org.janelia.saalfeldlab.n5.DataType;
+import org.janelia.saalfeldlab.n5.DatasetAttributes;
+import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
+import org.janelia.saalfeldlab.n5.GzipCompression;
+import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
+import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
+import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
+import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
+import org.janelia.saalfeldlab.n5.RawCompression;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
+import org.junit.runners.Parameterized.Parameter;
+import org.junit.runners.Parameterized.Parameters;
+
+/**
+ * Tests the {@link ContainerDialect} contract for {@link ZarrV2Dialect} on the
+ * file system, with and without metadata caching.
+ * <p>
+ * Every read is done twice, so that with caching the second read checks
+ * what (if anything) the first read cached.
+ */
+@RunWith(Parameterized.class)
+public class ZarrV2DialectTest {
+
+	@Parameters(name = "cacheMeta={0}")
+	public static Collection<Object[]> parameters() {
+
+		return Arrays.asList(new Object[][]{{false}, {true}});
+	}
+
+	@Parameter
+	public boolean cacheMeta;
+
+	@Rule
+	public final TemporaryFolder tmp = new TemporaryFolder();
+
+	private Path root;
+
+	private ZarrKeyValueWriter n5;
+
+	private ContainerDialect dialect;
+
+	@Before
+	public void setUp() throws IOException {
+
+		root = tmp.getRoot().toPath();
+		n5 = new ZarrKeyValueWriter(new FileSystemKeyValueRoot(root.toString()), new GsonBuilder(), true, true, ".", cacheMeta);
+		dialect = n5.getContainerDialect();
+	}
+
+	@After
+	public void tearDown() {
+
+		n5.close();
+	}
+
+	private void writeFile(final String group, final String filename, final String content) throws IOException {
+
+		Files.createDirectories(root.resolve(group));
+		Files.write(root.resolve(group).resolve(filename), content.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static final String[][] VALID_ZARRAY = {
+			{"zarr_format", "2"},
+			{"shape", "[20,10]"},
+			{"chunks", "[4,5]"},
+			{"dtype", "\"<u1\""},
+			{"compressor", "null"},
+			{"fill_value", "0"},
+			{"order", "\"C\""},
+			{"filters", "null"},
+			{"dimension_separator", "\".\""}};
+
+	/**
+	 * A valid .zarray, with {@code key} set to the json {@code value}, or
+	 * removed if {@code value} is {@code null}.
+	 */
+	private static String zarray(final String key, final String value) {
+
+		final StringJoiner json = new StringJoiner(",", "{", "}");
+		for (final String[] field : VALID_ZARRAY) {
+			if (!field[0].equals(key))
+				json.add("\"" + field[0] + "\":" + field[1]);
+			else if (value != null)
+				json.add("\"" + key + "\":" + value);
+		}
+		return json.toString();
+	}
+
+	private static String zarray() {
+
+		return zarray("", null);
+	}
+
+	private static void assertIOError(final String message, final org.junit.function.ThrowingRunnable runnable) {
+
+		final N5IOException e = assertThrows(message, N5IOException.class, runnable);
+		assertFalse(message + ": expected an IO error, not a missing key: " + e, e instanceof N5NoSuchKeyException);
+	}
+
+	@Test
+	public void testGetDatasetAttributes() throws IOException {
+
+		writeFile("cOrder", ZARRAY_FILE, zarray());
+		writeFile("fOrder", ZARRAY_FILE, zarray("order", "\"F\""));
+		writeFile("gzip", ZARRAY_FILE, zarray("compressor", "{\"id\":\"gzip\",\"level\":5}"));
+		writeFile("slash", ZARRAY_FILE, zarray("dimension_separator", "\"/\""));
+		writeFile("emptyFilters", ZARRAY_FILE, zarray("filters", "[]"));
+		// optional keys
+		writeFile("noCompressor", ZARRAY_FILE, zarray("compressor", null));
+		writeFile("noFillValue", ZARRAY_FILE, zarray("fill_value", null));
+		writeFile("noSeparator", ZARRAY_FILE, zarray("dimension_separator", null));
+		// unsupported dtype sizes fall back to raw bytes
+		writeFile("unsupportedDtype", ZARRAY_FILE, zarray("dtype", "\"<u3\""));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final String path : new String[]{"cOrder", "gzip", "slash", "emptyFilters", "noCompressor", "noFillValue", "noSeparator", "unsupportedDtype"}) {
+				final DatasetAttributes attributes = dialect.getDatasetAttributes(N5DirectoryPath.of(path));
+				// C order: shape and chunks are reversed
+				assertArrayEquals(path, new long[]{10, 20}, attributes.getDimensions());
+				assertArrayEquals(path, new int[]{5, 4}, attributes.getBlockSize());
+				assertEquals(path, DataType.UINT8, attributes.getDataType());
+				final Class<?> compression = path.equals("gzip") ? GzipCompression.class : RawCompression.class;
+				assertTrue(path + ": " + attributes.getCompression(), compression.isInstance(attributes.getCompression()));
+			}
+			final DatasetAttributes fOrder = dialect.getDatasetAttributes(N5DirectoryPath.of("fOrder"));
+			assertArrayEquals(new long[]{20, 10}, fOrder.getDimensions());
+			assertArrayEquals(new int[]{4, 5}, fOrder.getBlockSize());
+		}
+	}
+
+	/**
+	 * A path that is not a dataset (it does not exist, is a regular file, or
+	 * a directory without .zarray) returns {@code null}.
+	 */
+	@Test
+	public void testGetDatasetAttributesOfNonDataset() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("nometadata"));
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("zattrsOnly", ZATTRS_FILE, "{\"foo\":1}");
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String path : new String[]{"missing", "afile", "afile/deeper", "nometadata", "group", "zattrsOnly"})
+				assertNull(path, dialect.getDatasetAttributes(N5DirectoryPath.of(path)));
+	}
+
+	/**
+	 * A .zarray that cannot be read is an IO error.
+	 */
+	@Test
+	public void testGetDatasetAttributesUnreadable() throws IOException {
+
+		Files.createDirectories(root.resolve("zarrayIsDir").resolve(ZARRAY_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zarrayIsDir", () -> dialect.getDatasetAttributes(N5DirectoryPath.of("zarrayIsDir")));
+	}
+
+	/**
+	 * A .zarray that cannot be parsed as json, or is json but not an object,
+	 * or is not a valid .zarray, is a parse error. (A corrupt dataset is not
+	 * reported as a missing one.)
+	 */
+	@Test
+	public void testGetDatasetAttributesMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"primitive", "42"},
+				{"jsonnull", "null"},
+				{"formatMissing", zarray("zarr_format", null)},
+				{"format3", zarray("zarr_format", "3")},
+				{"formatString", zarray("zarr_format", "\"abc\"")},
+				{"shapeMissing", zarray("shape", null)},
+				{"shapeNull", zarray("shape", "null")},
+				{"shapeString", zarray("shape", "\"abc\"")},
+				{"shapeNegative", zarray("shape", "[-20,10]")},
+				{"rankMismatch", zarray("shape", "[20,10,5]")},
+				{"chunksMissing", zarray("chunks", null)},
+				{"chunksZero", zarray("chunks", "[0,5]")},
+				{"dtypeMissing", zarray("dtype", null)},
+				{"dtypeUnknown", zarray("dtype", "\"foo\"")},
+				{"dtypeNumber", zarray("dtype", "42")},
+				{"dtypeStructured", zarray("dtype", "[[\"a\",\"<u1\"]]")},
+				{"compressorUnknown", zarray("compressor", "{\"id\":\"nope\"}")},
+				{"compressorNoId", zarray("compressor", "{}")},
+				{"compressorString", zarray("compressor", "\"gzip\"")},
+				{"compressorBadParameter", zarray("compressor", "{\"id\":\"zlib\",\"level\":\"x\"}")},
+				{"fillValueObject", zarray("fill_value", "{}")},
+				{"orderMissing", zarray("order", null)},
+				{"orderNull", zarray("order", "null")},
+				{"orderUnknown", zarray("order", "\"X\"")},
+				{"orderNumber", zarray("order", "1")},
+				{"filtersMissing", zarray("filters", null)},
+				{"filtersUnknown", zarray("filters", "[{\"id\":\"nope\"}]")},
+				{"filtersString", zarray("filters", "\"x\"")},
+				{"separatorUnknown", zarray("dimension_separator", "\"x\"")},
+				{"separatorNull", zarray("dimension_separator", "null")}};
+		for (final String[] c : malformed)
+			writeFile(c[0], ZARRAY_FILE, c[1]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.getDatasetAttributes(N5DirectoryPath.of(c[0])));
+	}
+}

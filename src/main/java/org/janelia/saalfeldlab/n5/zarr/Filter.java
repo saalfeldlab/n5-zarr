@@ -53,10 +53,12 @@ public interface Filter {
 
             final JsonElement jsonId = json.getAsJsonObject().get("id");
             if (jsonId == null)
-                return null;
+                throw new JsonParseException("Missing id in filter: " + json);
 
-            final String stringId = jsonId.getAsString();
-            return Filter.fromString(stringId);
+            final Filter filter = Filter.fromString(jsonId.getAsString());
+            if (filter == null)
+                throw new JsonParseException("Unknown filter id: " + jsonId);
+            return filter;
         }
 
         @Override

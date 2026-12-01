@@ -1,5 +1,6 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 import java.lang.reflect.Type;
@@ -211,35 +212,56 @@ public class ZArrayAttributes {
 		public ZArrayAttributes deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
 
 			final JsonObject obj = json.getAsJsonObject();
-			final JsonElement sepElem = obj.get("dimension_separator");
-			final JsonElement fillValueJson = obj.get(ZArrayAttributes.fillValueKey);
+			final JsonElement sepElem = obj.get(dimensionSeparatorKey);
+			final JsonElement fillValueJson = obj.get(fillValueKey);
 
-			try {
+			final int zarrFormat = getRequired(obj, ZARR_FORMAT_KEY).getAsInt();
+			if (zarrFormat != ZARR_2_VERSION.getMajor())
+				throw new JsonParseException("Invalid " + ZARR_FORMAT_KEY + ": " + zarrFormat);
 
-				final String typestr = context.deserialize(obj.get("dtype"), String.class);
+			final String typestr = context.deserialize(getRequired(obj, dTypeKey), String.class);
 
-				JsonElement filterArr = obj.get("filters");
-				final Collection<Filter> filters;
-				if (filterArr.isJsonNull())
-					filters = Collections.EMPTY_LIST;
-				else
-					filters = context.deserialize(filterArr, TypeToken.getParameterized(Collection.class, Filter.class).getType());
+			final JsonElement filterArr = obj.get(filtersKey);
+			if (filterArr == null)
+				throw new JsonParseException("Missing " + filtersKey);
+			final Collection<Filter> filters;
+			if (filterArr.isJsonNull())
+				filters = Collections.EMPTY_LIST;
+			else
+				filters = context.deserialize(filterArr, TypeToken.getParameterized(Collection.class, Filter.class).getType());
 
-				final DType dType = new DType(typestr, filters);
+			final DType dType = new DType(typestr, filters);
 
-				return new ZArrayAttributes(
-						obj.get(ZARR_FORMAT_KEY).getAsInt(),
-						context.deserialize( obj.get("shape"), long[].class),
-						context.deserialize( obj.get("chunks"), int[].class),
-						dType, // fix
-						context.deserialize( obj.get("compressor"), ZarrCompressor.class),
-						fillValueJson,
-						obj.get("order").getAsCharacter(),
-						sepElem != null ? sepElem.getAsString() : ".",
-						filters);
-			} catch (final Exception e) {
-				return null;
-			}
+			final String order = getRequired(obj, orderKey).getAsString();
+			if (!order.equals("C") && !order.equals("F"))
+				throw new JsonParseException("Invalid " + orderKey + ": " + obj.get(orderKey));
+
+			final String dimensionSeparator = sepElem != null ? sepElem.getAsString() : ".";
+			if (!dimensionSeparator.equals(".") && !dimensionSeparator.equals("/"))
+				throw new JsonParseException("Invalid " + dimensionSeparatorKey + ": " + sepElem);
+
+			return new ZArrayAttributes(
+					zarrFormat,
+					context.deserialize(getRequired(obj, shapeKey), long[].class),
+					context.deserialize(getRequired(obj, chunksKey), int[].class),
+					dType,
+					context.deserialize(obj.get(compressorKey), ZarrCompressor.class),
+					fillValueJson,
+					order.charAt(0),
+					dimensionSeparator,
+					filters);
+		}
+
+		/**
+		 * Get the value of a required {@code key}, which must not be missing or
+		 * json {@code null}.
+		 */
+		private static JsonElement getRequired(final JsonObject obj, final String key) throws JsonParseException {
+
+			final JsonElement element = obj.get(key);
+			if (element == null || element.isJsonNull())
+				throw new JsonParseException("Missing " + key);
+			return element;
 		}
 
 		@Override
