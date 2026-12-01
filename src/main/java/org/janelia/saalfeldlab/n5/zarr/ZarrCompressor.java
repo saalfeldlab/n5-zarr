@@ -1,28 +1,22 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
-import java.io.IOException;
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Type;
 import java.util.AbstractMap.SimpleImmutableEntry;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
 import org.janelia.saalfeldlab.n5.Bzip2Compression;
 import org.janelia.saalfeldlab.n5.Compression;
 import org.janelia.saalfeldlab.n5.GzipCompression;
 import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.blosc.BloscCompression;
 import org.janelia.scicomp.n5.zstandard.ZstandardCompression;
-
-import com.google.gson.JsonDeserializationContext;
-import com.google.gson.JsonDeserializer;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.TypeAdapter;
-import com.google.gson.stream.JsonReader;
-import com.google.gson.stream.JsonWriter;
 
 /**
  * @author Stephan Saalfeld &lt;saalfelds@janelia.hhmi.org&gt;
@@ -31,7 +25,7 @@ import com.google.gson.stream.JsonWriter;
 public interface ZarrCompressor {
 
 	/* idiotic stream based initialization because Java cannot have static initialization code in interfaces */
-	public static Map<String, Class<? extends ZarrCompressor>> registry = Stream.of(
+	Map<String, Class<? extends ZarrCompressor>> registry = Stream.of(
 			new SimpleImmutableEntry<>("raw", Raw.class),
 			new SimpleImmutableEntry<>("zstd", Zstandard.class),
 			new SimpleImmutableEntry<>("blosc", Blosc.class),
@@ -40,7 +34,7 @@ public interface ZarrCompressor {
 			new SimpleImmutableEntry<>("bz2", Bz2.class))
 			.collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
 
-	public static ZarrCompressor fromCompression(final Compression compression) {
+	static ZarrCompressor fromCompression(final Compression compression) {
 
 		try {
 			if (compression instanceof BloscCompression) {
@@ -64,9 +58,9 @@ public interface ZarrCompressor {
 		}
 	}
 
-	public Compression getCompression();
+	Compression getCompression();
 
-	public static class Zstandard implements ZarrCompressor {
+	class Zstandard implements ZarrCompressor {
 
 		@SuppressWarnings("unused")
 		private final String id = "zstd";
@@ -97,7 +91,7 @@ public interface ZarrCompressor {
 
 	}
 
-	public static class Blosc implements ZarrCompressor {
+	class Blosc implements ZarrCompressor {
 
 		@SuppressWarnings("unused")
 		private final String id = "blosc";
@@ -158,7 +152,7 @@ public interface ZarrCompressor {
 		}
 	}
 
-	public static class Zlib implements ZarrCompressor {
+	class Zlib implements ZarrCompressor {
 
 		@SuppressWarnings("unused")
 		private final String id = "zlib";
@@ -186,7 +180,7 @@ public interface ZarrCompressor {
 		}
 	}
 
-	public static class Gzip implements ZarrCompressor {
+	class Gzip implements ZarrCompressor {
 
 		@SuppressWarnings("unused")
 		private final String id = "gzip";
@@ -214,7 +208,7 @@ public interface ZarrCompressor {
 		}
 	}
 
-	public static class Bz2 implements ZarrCompressor {
+	class Bz2 implements ZarrCompressor {
 
 		@SuppressWarnings("unused")
 		private final String id = "bz2";
@@ -251,9 +245,9 @@ public interface ZarrCompressor {
 		}
 	}
 
-	public static JsonAdapter jsonAdapter = new JsonAdapter();
+	JsonAdapter jsonAdapter = new JsonAdapter();
 
-	static public class JsonAdapter implements JsonDeserializer<ZarrCompressor> {
+	class JsonAdapter implements JsonDeserializer<ZarrCompressor> {
 
 		@Override
 		public ZarrCompressor deserialize(final JsonElement json, final Type typeOfT, final JsonDeserializationContext context)
@@ -271,5 +265,4 @@ public interface ZarrCompressor {
 			return context.deserialize(json, compressorClass);
 		}
 	}
-
 }
