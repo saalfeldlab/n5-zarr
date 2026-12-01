@@ -87,6 +87,13 @@ public class ZarrKeyValueWriter extends ZarrKeyValueReader implements CachedGson
 			containerDialect.setVersion();
 	}
 
+	/**
+	 * @deprecated Edge chunks of Zarr datasets are padded with the fill value by a
+	 *             {@link org.janelia.saalfeldlab.n5.codec.PadCodec PadCodec} that runs before
+	 *             any other codec, so this padding only applies when the codec is used
+	 *             directly, outside a dataset.
+	 */
+	@Deprecated
 	public static byte[] padCrop(
 			final byte[] src,
 			final int[] srcBlockSize,

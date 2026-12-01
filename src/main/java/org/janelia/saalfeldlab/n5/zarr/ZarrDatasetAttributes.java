@@ -7,10 +7,15 @@ import java.util.StringJoiner;
 import org.apache.commons.lang3.ArrayUtils;
 import org.janelia.saalfeldlab.n5.Compression;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
+import org.janelia.saalfeldlab.n5.codec.BlockCodec;
 import org.janelia.saalfeldlab.n5.codec.BlockCodecInfo;
-import org.janelia.saalfeldlab.n5.zarr.codec.PaddedRawBlockCodecInfo;
-
-import java.nio.ByteOrder;
+import org.janelia.saalfeldlab.n5.codec.DatasetCodec;
+import org.janelia.saalfeldlab.n5.codec.DatasetCodecInfo;
+import org.janelia.saalfeldlab.n5.codec.PadCodec;
+import org.janelia.saalfeldlab.n5.shard.DatasetAccess;
+import org.janelia.saalfeldlab.n5.shard.DefaultDatasetAccess;
+import org.janelia.saalfeldlab.n5.shard.Nesting.NestedGrid;
+import org.janelia.saalfeldlab.n5.zarr.codec.ZarrRawBlockCodecInfo;
 
 import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
 
@@ -28,7 +33,9 @@ public final class ZarrDatasetAttributes extends DatasetAttributes {
 				dimensionsFromZArray(zarray),
 				blockSizeFromZArray(zarray),
 				zarray.getDType().getDataType(),
-				paddedRawBlockCodecInfoFromZArray(zarray),
+				toJson(fillValueFromJson(zarray.fillValue)),
+				new ZarrRawBlockCodecInfo(zarray.getDType().getOrder()),
+				(DatasetCodecInfo[])null,
 				zarray.getCompressor().getCompression()
 		);
 		this.zarray = zarray;
@@ -46,8 +53,8 @@ public final class ZarrDatasetAttributes extends DatasetAttributes {
 
 		super(dimensions, blockSize, dType.getDataType(),
 				toJson(fill_value),
-				new PaddedRawBlockCodecInfo(dType.getOrder(), dType.createFillBytes(fill_value)),
-				null, compression);
+				new ZarrRawBlockCodecInfo(dType.getOrder()),
+				(DatasetCodecInfo[])null, compression);
 
 		this.zarray = createZArrayAttributes(dType, dimensionSeparator, isRowMajor ? 'C' : 'F', this);
 		this.fillBytes = dType.createFillBytes(fill_value);
@@ -68,9 +75,35 @@ public final class ZarrDatasetAttributes extends DatasetAttributes {
 		return new Gson().toJsonTree(jsonString);
 	}
 
+	/**
+	 * Creates a dataset access that pads edge chunks with the fill value before
+	 * the other codecs run, as Zarr requires.paddedRawBlockCodecInfoFromZArray
+	 * <p>
+	 * Called from the {@link DatasetAttributes} constructor, before this
+	 * class's fields are assigned, so it may only use state set by the super
+	 * constructor.
+	 */
+	@Override
+	protected DatasetAccess<?> createDatasetAccess() {
+
+		final NestedGrid grid = createGrid(this);
+		// DType(DataType) is big-endian, which is the byte order PadCodec reads
+		final byte[] padFillBytes = new DType(getDataType()).createFillBytes(fillValueFromJson(getDefaultValue()));
+
+		// prepend innermost with pad codec
+		final BlockCodec<?>[] blockCodecs = createBlockCodecs(this, grid);
+		blockCodecs[0] = DatasetCodec.concatenate(
+				new PadCodec<>(grid.getBlockSize(0), getDataType(), padFillBytes),
+				blockCodecs[0]);
+
+		return new DefaultDatasetAccess<>(grid, blockCodecs);
+	}
+
+	@Override
 	protected BlockCodecInfo defaultBlockCodecInfo() {
 
-		return new PaddedRawBlockCodecInfo(getDType().getOrder(), getFillBytes());
+		// called from the DatasetAttributes constructor, before zarray is assigned
+		return new ZarrRawBlockCodecInfo(new DType(getDataType()).getOrder());
 	}
 
 	public ZArrayAttributes getZArrayAttributes() {
@@ -175,15 +208,6 @@ public final class ZarrDatasetAttributes extends DatasetAttributes {
 
 	private static String fillValueFromJson(final JsonElement fillValue) {
 		return fillValue == null || fillValue.isJsonNull() ? null : fillValue.getAsString();
-	}
-
-	private static PaddedRawBlockCodecInfo paddedRawBlockCodecInfoFromZArray(final ZArrayAttributes zarray) {
-
-		final DType dType = zarray.getDType();
-		final ByteOrder order = dType.getOrder();
-		final String fillValue = fillValueFromJson(zarray.fillValue);
-		final byte[] fillBytes = dType.createFillBytes(fillValue);
-		return new PaddedRawBlockCodecInfo(order, fillBytes);
 	}
 
 	public static ZArrayAttributes createZArrayAttributes(final String dimensionSeparator, final DatasetAttributes datasetAttributes) {

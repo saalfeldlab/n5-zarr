@@ -16,21 +16,28 @@ import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
 import org.janelia.saalfeldlab.n5.NameConfigAdapter;
 import org.janelia.saalfeldlab.n5.RawCompression;
+import org.janelia.saalfeldlab.n5.codec.BlockCodec;
 import org.janelia.saalfeldlab.n5.codec.BlockCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.CodecInfo;
 import org.janelia.saalfeldlab.n5.codec.CodecParser;
 import org.janelia.saalfeldlab.n5.codec.DataCodecInfo;
+import org.janelia.saalfeldlab.n5.codec.DatasetCodec;
 import org.janelia.saalfeldlab.n5.codec.DatasetCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.N5BlockCodecInfo;
-import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodec;
+import org.janelia.saalfeldlab.n5.codec.PadCodec;
+import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodec;
+import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodecInfo;
+import org.janelia.saalfeldlab.n5.shard.DatasetAccess;
+import org.janelia.saalfeldlab.n5.shard.DefaultDatasetAccess;
 import org.janelia.saalfeldlab.n5.shard.DefaultShardCodecInfo;
 import org.janelia.saalfeldlab.n5.shard.ShardCodecInfo;
+import org.janelia.saalfeldlab.n5.shard.Nesting.NestedGrid;
 import org.janelia.saalfeldlab.n5.shard.ShardIndex.IndexLocation;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkAttributes;
+import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.DefaultChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.RegularChunkGrid;
-import org.janelia.saalfeldlab.n5.zarr.codec.PaddedRawBlockCodecInfo;
-import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo;
+import org.janelia.saalfeldlab.n5.zarr.codec.ZarrRawBlockCodecInfo;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -190,7 +197,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 			final ZarrV3DataType dataType,
 			final String fillValue,
 			final String[] dimensionNames,
-			final DefaultChunkKeyEncoding chunkKeyEncoding,
+			final ChunkKeyEncoding chunkKeyEncoding,
 			final BlockCodecInfo blockCodecInfo,
 			final DatasetCodecInfo[] datasetCodecInfos,
 			final DataCodecInfo... dataCodecInfos) {
@@ -218,9 +225,38 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		return new Gson().toJsonTree(jsonString);
 	}
 
+	/**
+	 * Creates a dataset access that pads edge chunks with the fill value before
+	 * they reach the codecs, as Zarr requires.
+	 * <p>
+	 * Called from the {@link DatasetAttributes} constructor, before this
+	 * class's fields are assigned, so it may only use state set by the super
+	 * constructor.
+	 */
+	@Override
+	protected DatasetAccess<?> createDatasetAccess() {
+
+		final NestedGrid grid = createGrid(this);
+		// createFillBytes writes big-endian, which is the byte order PadCodec reads
+		final byte[] padFillBytes = ZarrV3DataType.fromDataType(getDataType())
+				.createFillBytes(fillValueFromJson(getDefaultValue()));
+
+		// prepend innermost with pad codec
+		final BlockCodec<?>[] blockCodecs = createBlockCodecs(this, grid);
+		blockCodecs[0] = DatasetCodec.concatenate(
+				new PadCodec<>(grid.getBlockSize(0), getDataType(), padFillBytes),
+				blockCodecs[0]);
+
+		return new DefaultDatasetAccess<>(grid, blockCodecs);
+	}
+
+	private static String fillValueFromJson(final JsonElement fillValue) {
+		return fillValue == null || fillValue.isJsonNull() ? null : fillValue.getAsString();
+	}
+
 	protected BlockCodecInfo defaultBlockCodecInfo() {
 
-		return new PaddedRawBlockCodecInfo(ByteOrder.nativeOrder(), getFillBytes());
+		return new ZarrRawBlockCodecInfo(ByteOrder.nativeOrder());
 	}
 
 	protected static BlockCodecInfo defaultShardCodecInfo(int[] innerBlockSize, DataCodecInfo[] dataCodecInfos,
@@ -228,9 +264,9 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 
 		return new DefaultShardCodecInfo(
 				innerBlockSize,
-				new PaddedRawBlockCodecInfo(),
+				new ZarrRawBlockCodecInfo(),
 				toZarrV3(dataCodecInfos),
-				new PaddedRawBlockCodecInfo(),
+				new ZarrRawBlockCodecInfo(),
 				shardIndexDataCodecInfos,
 				IndexLocation.END);
 	}
@@ -330,7 +366,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 
 		// return null so that the DatasetAttribute's default block codec is used
 		if (codecInfo instanceof N5BlockCodecInfo)
-			return new PaddedRawBlockCodecInfo(ByteOrder.nativeOrder(), dType.createFillBytes(fillValue));
+			return new ZarrRawBlockCodecInfo(ByteOrder.nativeOrder());
 		else
 			return codecInfo;
 	}
@@ -569,7 +605,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		private static DatasetCodecInfo[] simplifyDatasetCodecs(DatasetCodecInfo[] datasetCodecs) {
 
 			for (int i = 0; i < datasetCodecs.length; i++)
-				if (!(datasetCodecs[i] instanceof ZarrTransposeCodecInfo))
+				if (!(datasetCodecs[i] instanceof TransposeCodecInfo))
 					return datasetCodecs;
 
 			TransposeCodecInfo[] transposeCodecs = new TransposeCodecInfo[datasetCodecs.length];
@@ -664,7 +700,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		private String fillValue = "0";
 		private String[] dimensionNames;
 		private String dimensionSeparator = "/";
-		private DefaultChunkKeyEncoding chunkKeyEncoding;
+		private ChunkKeyEncoding chunkKeyEncoding;
 		private BlockCodecInfo blockCodecInfo;
 		private DatasetCodecInfo[] datasetCodecInfos;
 		private DataCodecInfo[] dataCodecInfos = new DataCodecInfo[0];
@@ -804,7 +840,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 		 * @param chunkKeyEncoding the chunk key encoding
 		 * @return this builder
 		 */
-		public Builder chunkKeyEncoding(final DefaultChunkKeyEncoding chunkKeyEncoding) {
+		public Builder chunkKeyEncoding(final ChunkKeyEncoding chunkKeyEncoding) {
 
 			this.chunkKeyEncoding = chunkKeyEncoding;
 			return this;
@@ -885,7 +921,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 					: defaultDimensionNames(dimensions.length);
 
 			// Resolve chunk key encoding
-			final DefaultChunkKeyEncoding resolvedChunkKeyEncoding = chunkKeyEncoding != null
+			final ChunkKeyEncoding resolvedChunkKeyEncoding = chunkKeyEncoding != null
 					? chunkKeyEncoding
 					: new DefaultChunkKeyEncoding(dimensionSeparator);
 
@@ -924,7 +960,7 @@ public final class ZarrV3DatasetAttributes extends DatasetAttributes implements 
 				// Non-sharded configuration
 				final BlockCodecInfo resolvedBlockCodecInfo = blockCodecInfo != null
 						? blockCodecInfo
-						: new PaddedRawBlockCodecInfo();
+						: new ZarrRawBlockCodecInfo();
 
 				return new ZarrV3DatasetAttributes(
 						dimensions,
