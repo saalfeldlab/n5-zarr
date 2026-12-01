@@ -32,6 +32,8 @@ import static org.janelia.saalfeldlab.n5.GsonUtils.parseAttributeElement;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZARRAY_FILE;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZATTRS_FILE;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZGROUP_FILE;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 /**
  * {@code ContainerDialect} for Zarr v2.
@@ -47,7 +49,12 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	private final Gson gson;
 	private final boolean mapN5Attributes;
 	private final boolean mergeAttributes;
-	private final JsonObject groupAttr;
+
+	private static final JsonPrimitive versionAttr = new JsonPrimitive(ZARR_2_VERSION.getMajor());
+	private static final JsonObject groupAttr = new JsonObject();
+	static {
+		groupAttr.add(ZARR_FORMAT_KEY, versionAttr);
+	}
 
 	/**
 	 * @param mapN5DatasetAttributes
@@ -68,9 +75,6 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		this.gson = gson;
 		this.mapN5Attributes = mapN5DatasetAttributes;
 		this.mergeAttributes = mergeAttributes;
-
-		groupAttr = new JsonObject();
-		groupAttr.add(ZarrVersion.ZARR_FORMAT_KEY, new JsonPrimitive(ZarrVersion.ZARR_2_VERSION.getMajor()));
 	}
 
 	@Override
@@ -170,17 +174,17 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	}
 
 	@Override
-	public boolean datasetExists(
-			final N5DirectoryPath path) throws N5IOException {
-
-		return getDatasetAttributes(path) != null;
-	}
-
-	@Override
 	public boolean groupExists(
-			final N5DirectoryPath path) throws N5IOException {
+			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
-		return store.readAttributesJson(path, ZGROUP_FILE, gson) != null;
+		final JsonObject json = readAttributesJsonObject(path, ZGROUP_FILE);
+		if (json == null)
+			return false; // no .zgroup: not a group
+
+		if (!versionAttr.equals(json.get(ZARR_FORMAT_KEY)))
+			throw new N5JsonParseException("Invalid " + ZARR_FORMAT_KEY + " in " + path.resolve(ZGROUP_FILE).normalPath()
+					+ ": " + json.get(ZARR_FORMAT_KEY));
+		return true;
 	}
 
 	@Override
@@ -351,7 +355,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			// extract and write zgroup attributes
 			store.writeAttributesJson(path,
 					ZGROUP_FILE,
-					extract(obj, ZarrVersion.ZARR_FORMAT_KEY),
+					extract(obj, ZARR_FORMAT_KEY),
 					gson);
 		}
 
@@ -461,7 +465,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		if (path.parent() != null)
 			createGroup(path.parent());
 
-		store.writeAttributesJson(path, ZGROUP_FILE, groupAttr, gson);
+		store.writeAttributesJson(path, ZGROUP_FILE, groupAttr.deepCopy(), gson);
 	}
 
 	@Override

@@ -43,15 +43,12 @@ public class ZarrV3KeyValueWriter extends ZarrV3KeyValueReader implements Cached
 		super(false, keyValueRoot, gsonBuilder,
 				cacheMeta, false);
 
-		Version version = null;
-		if (exists("/")) {
-			version = getVersion();
-			if (!ZARR_3_VERSION.isCompatible(version))
-				throw new N5IOException(
-						"Incompatible version " + version + " (this is " + ZARR_3_VERSION + ").");
-		}
+		final Version version = getVersion();
+		if (!ZARR_3_VERSION.isCompatible(version))
+			throw new N5IOException(
+					"Incompatible version " + version + " (this is " + ZARR_3_VERSION + ").");
 
-		if (version == null || version.equals(NO_VERSION)) {
+		if (version.equals(NO_VERSION)) {
 			createGroup("/");
 			setVersion();
 		}

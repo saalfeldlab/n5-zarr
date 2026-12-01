@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import java.lang.reflect.Type;
 import java.util.Collections;
@@ -43,17 +44,19 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 	private final HierarchyStore store;
 	private final Gson gson;
-	private final JsonObject groupAttr;
+
+	private static final JsonPrimitive versionAttr = new JsonPrimitive(ZARR_3_VERSION.getMajor());
+	private static final JsonObject groupAttr = new JsonObject();
+	static {
+		groupAttr.add(ZARR_FORMAT_KEY, versionAttr);
+		groupAttr.addProperty(NODE_TYPE_KEY, ZarrV3Node.NodeType.GROUP.toString());
+	}
 
 	public ZarrV3Dialect(
 			final HierarchyStore store,
 			final Gson gson) {
 		this.store = store;
 		this.gson = gson;
-
-		groupAttr = new JsonObject();
-		groupAttr.addProperty(ZARR_FORMAT_KEY, ZARR_3_VERSION.getMajor());
-		groupAttr.addProperty(NODE_TYPE_KEY, ZarrV3Node.NodeType.GROUP.toString());
 	}
 
 	@Override
@@ -135,7 +138,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
 		final JsonObject json = getRawAttributes(path);
-		if (json == null || getNodeType(json) == GROUP)
+		if (json == null || getNodeType(path, json) == GROUP)
 			return null; // no zarr.json, or a group: not a dataset
 		try {
 			return gson.fromJson(json, ZarrV3DatasetAttributes.class);
@@ -150,36 +153,37 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		}
 	}
 
-	@Override
-	public boolean datasetExists(
-			final N5DirectoryPath path) throws N5IOException {
+	/**
+	 * Returns the node type of a zarr.json.
+	 *
+	 * @throws N5JsonParseException
+	 * 		if {@code zarr_format} is not 3, or {@code node_type} is neither
+	 * 		"group" nor "array"
+	 */
+	private static ZarrV3Node.NodeType getNodeType(final N5DirectoryPath path, final JsonObject json)
+			throws N5JsonParseException {
 
-		return getDatasetAttributes(path) != null;
-	}
-
-	private static ZarrV3Node.NodeType getNodeType(final JsonElement attributes) {
-
-		if (attributes == null || !attributes.isJsonObject())
-			return null;
-		final JsonObject obj = attributes.getAsJsonObject();
-
-		final JsonElement format = obj.get(ZARR_FORMAT_KEY);
-		if (format == null || !format.isJsonPrimitive())
-			return null;
-
-		final JsonElement type = obj.get(NODE_TYPE_KEY);
-		if (type == null || !type.isJsonPrimitive())
-			return null;
-
-		return ZarrV3Node.NodeType.of(type.getAsString());
+		if (!versionAttr.equals(json.get(ZARR_FORMAT_KEY)))
+			throw new N5JsonParseException("Invalid " + ZARR_FORMAT_KEY + " in " + path.resolve(ZARR_KEY).normalPath()
+					+ ": " + json.get(ZARR_FORMAT_KEY));
+		final JsonElement type = json.get(NODE_TYPE_KEY);
+		final ZarrV3Node.NodeType nodeType = type != null && type.isJsonPrimitive()
+				? ZarrV3Node.NodeType.of(type.getAsString())
+				: null;
+		if (nodeType == null)
+			throw new N5JsonParseException("Invalid " + NODE_TYPE_KEY + " in " + path.resolve(ZARR_KEY).normalPath()
+					+ ": " + type);
+		return nodeType;
 	}
 
 	@Override
 	public boolean groupExists(
-			final N5DirectoryPath path) throws N5IOException {
+			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
-		final JsonElement attributes = store.readAttributesJson(path, ZARR_KEY, gson);
-		return GROUP == getNodeType(attributes);
+		// NB: A well-formed node of type "array" is not a group. The array
+		// definition is not validated here.
+		final JsonObject json = getRawAttributes(path);
+		return json != null && getNodeType(path, json) == GROUP;
 	}
 
 	@Override
@@ -408,7 +412,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		if (path.parent() != null)
 			createGroup(path.parent());
 
-		store.writeAttributesJson(path, ZARR_KEY, groupAttr, gson);
+		store.writeAttributesJson(path, ZARR_KEY, groupAttr.deepCopy(), gson);
 	}
 
 	@Override

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import com.google.gson.GsonBuilder;
 import java.io.IOException;
@@ -150,7 +151,7 @@ public class ZarrV3DialectTest {
 
 		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
 		Files.createDirectories(root.resolve("nometadata"));
-		writeFile("group", ZARR_KEY, "{\"zarr_format\":3,\"node_type\":\"group\"}");
+		writeFile("group", ZARR_KEY, GROUP);
 		// NB: run twice: second iteration may use what the first iteration cached
 		for (int i = 0; i < 2; i++)
 			for (final String path : new String[]{"missing", "afile", "afile/deeper", "nometadata", "group"})
@@ -215,5 +216,67 @@ public class ZarrV3DialectTest {
 		for (int i = 0; i < 2; i++)
 			for (final String[] c : malformed)
 				assertThrows(c[0], N5JsonParseException.class, () -> dialect.getDatasetAttributes(N5DirectoryPath.of(c[0])));
+	}
+
+	private static final String GROUP = "{\"zarr_format\":3,\"node_type\":\"group\"}";
+
+	/**
+	 * A group has a zarr.json with node_type "group". A path that does not
+	 * exist, is a regular file, a directory without zarr.json, or an array is
+	 * not a group. (The array definition is not validated.)
+	 */
+	@Test
+	public void testGroupExists() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("nometadata"));
+		writeFile("group", ZARR_KEY, GROUP);
+		writeFile("array", ZARR_KEY, zarrJson());
+		writeFile("invalidArray", ZARR_KEY, zarrJson("shape", null));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("group")));
+			for (final String path : new String[]{"missing", "afile", "afile/deeper", "nometadata", "array", "invalidArray"})
+				assertFalse(path, dialect.groupExists(N5DirectoryPath.of(path)));
+		}
+	}
+
+	/**
+	 * A zarr.json that cannot be read is an IO error.
+	 */
+	@Test
+	public void testGroupExistsUnreadable() throws IOException {
+
+		Files.createDirectories(root.resolve("zarrJsonIsDir").resolve(ZARR_KEY));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zarrJsonIsDir", () -> dialect.groupExists(N5DirectoryPath.of("zarrJsonIsDir")));
+	}
+
+	/**
+	 * A zarr.json that cannot be parsed as json, or is json but not an object,
+	 * or does not have "zarr_format": 3 and a known node_type, is a parse
+	 * error. (A corrupt group is not reported as a missing one.)
+	 */
+	@Test
+	public void testGroupExistsMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"primitive", "42"},
+				{"jsonnull", "null"},
+				{"formatMissing", "{\"node_type\":\"group\"}"},
+				{"format2", "{\"zarr_format\":2,\"node_type\":\"group\"}"},
+				{"nodeTypeMissing", "{\"zarr_format\":3}"},
+				{"nodeTypeUnknown", "{\"zarr_format\":3,\"node_type\":\"nope\"}"},
+				{"nodeTypeObject", "{\"zarr_format\":3,\"node_type\":{}}"}};
+		for (final String[] c : malformed)
+			writeFile(c[0], ZARR_KEY, c[1]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.groupExists(N5DirectoryPath.of(c[0])));
 	}
 }

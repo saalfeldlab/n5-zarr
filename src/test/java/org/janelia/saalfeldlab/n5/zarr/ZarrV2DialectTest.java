@@ -233,4 +233,61 @@ public class ZarrV2DialectTest {
 			for (final String[] c : malformed)
 				assertThrows(c[0], N5JsonParseException.class, () -> dialect.getDatasetAttributes(N5DirectoryPath.of(c[0])));
 	}
+
+	/**
+	 * A group has a .zgroup. A path that does not exist, is a regular file, a
+	 * directory without .zgroup, or a dataset is not a group.
+	 */
+	@Test
+	public void testGroupExists() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("nometadata"));
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		writeFile("zattrsOnly", ZATTRS_FILE, "{\"foo\":1}");
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("group")));
+			for (final String path : new String[]{"missing", "afile", "afile/deeper", "nometadata", "dataset", "zattrsOnly"})
+				assertFalse(path, dialect.groupExists(N5DirectoryPath.of(path)));
+		}
+	}
+
+	/**
+	 * A .zgroup that cannot be read is an IO error.
+	 */
+	@Test
+	public void testGroupExistsUnreadable() throws IOException {
+
+		Files.createDirectories(root.resolve("zgroupIsDir").resolve(ZGROUP_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zgroupIsDir", () -> dialect.groupExists(N5DirectoryPath.of("zgroupIsDir")));
+	}
+
+	/**
+	 * A .zgroup that cannot be parsed as json, or is json but not an object,
+	 * or does not have "zarr_format": 2, is a parse error. (A corrupt group is
+	 * not reported as a missing one.)
+	 */
+	@Test
+	public void testGroupExistsMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"primitive", "42"},
+				{"jsonnull", "null"},
+				{"formatMissing", "{}"},
+				{"format3", "{\"zarr_format\":3}"},
+				{"formatString", "{\"zarr_format\":\"2\"}"}};
+		for (final String[] c : malformed)
+			writeFile(c[0], ZGROUP_FILE, c[1]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.groupExists(N5DirectoryPath.of(c[0])));
+	}
 }
