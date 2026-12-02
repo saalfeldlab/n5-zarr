@@ -99,42 +99,20 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return new ZarrV2Dialect(store, gson, mapN5Attributes, mergeAttributes);
 	}
 
-	private <T> T getAttribute(
-			final N5DirectoryPath path,
-			final String filename,
-			final String normalizedAttributePath,
-			final Type type) throws N5IOException, N5JsonParseException, N5ClassCastException {
-
-		final JsonObject root = readAttributesJsonObject(path, filename);
-
-		if (isNullFilters(root, filename, normalizedAttributePath)
-				&& TypeToken.get(type).getRawType().isAssignableFrom(List.class)) {
-			@SuppressWarnings("unchecked")
-			final T empty = (T) Collections.emptyList();
-			return empty;
-		}
-
-		try {
-			return GsonUtils.readAttribute(root, normalizedAttributePath, type, gson);
-		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
-			throw new N5ClassCastException(e);
-		}
-	}
-
 	/**
-	 * Whether {@code normalizedAttributePath} is the "filters" attribute of a
-	 * {@code .zarray} that has {@code "filters": null}, which is how Zarr v2
-	 * stores "no filters". {@link #getAttribute} reports it as an empty list
-	 * to callers that ask for a {@code List} (or a supertype).
+	 * Whether {@code normalizedAttributePath} is the "filters" attribute, and
+	 * it is {@code null} in {@code attributes}. ({@code "filters": null} is
+	 * how Zarr v2 stores "no filters" in .zarray.) {@link #getAttribute}
+	 * reports it as an empty list to callers that ask for a {@code List} (or a
+	 * supertype).
 	 */
 	private static boolean isNullFilters(
-			final JsonObject root,
-			final String filename,
+			final JsonObject attributes,
 			final String normalizedAttributePath) {
 
-		if (root == null || !filename.equals(ZARRAY_FILE) || !normalizedAttributePath.equals(ZArrayAttributes.filtersKey))
+		if (!normalizedAttributePath.equals(ZArrayAttributes.filtersKey))
 			return false;
-		final JsonElement filters = root.get(ZArrayAttributes.filtersKey);
+		final JsonElement filters = attributes.get(ZArrayAttributes.filtersKey);
 		return filters != null && filters.isJsonNull();
 	}
 
@@ -175,12 +153,22 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			}
 		}
 
-		T obj = getAttribute(path, ZATTRS_FILE, normalizedAttributePath, type);
-		if (obj == null)
-			obj = getAttribute(path, ZARRAY_FILE, normalizedAttributePath, type);
-		if (obj == null)
-			obj = getAttribute(path, ZGROUP_FILE, normalizedAttributePath, type);
-		return obj;
+		final JsonObject attributes = getAttributes(path);
+		if (attributes == null)
+			return null;
+
+		if (isNullFilters(attributes, normalizedAttributePath)
+				&& TypeToken.get(type).getRawType().isAssignableFrom(List.class)) {
+			@SuppressWarnings("unchecked")
+			final T empty = (T) Collections.emptyList();
+			return empty;
+		}
+
+		try {
+			return GsonUtils.readAttribute(attributes, normalizedAttributePath, type, gson);
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+			throw new N5ClassCastException(e);
+		}
 	}
 
 	@Override

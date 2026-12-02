@@ -11,6 +11,8 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -165,10 +167,10 @@ public class ZarrV2DialectTest {
 	}
 
 	/**
-	 * {@code "filters": null} in .zarray (Zarr v2 for "no filters") is read as
-	 * an empty list, but only for types that accept a {@code List}. For other
-	 * types, and for a user attribute "filters" in .zattrs, it is an ordinary
-	 * json null.
+	 * {@code "filters": null} (Zarr v2 for "no filters") is read as an empty
+	 * list, but only for types that accept a {@code List}. For other types, it
+	 * is an ordinary json null. This applies to the attributes as returned by
+	 * getAttributes, whether "filters" comes from .zarray or .zattrs.
 	 */
 	@Test
 	public void testGetAttributeNullFilters() throws IOException {
@@ -176,8 +178,6 @@ public class ZarrV2DialectTest {
 		writeFile("nullFilters", ZARRAY_FILE, zarray());
 		writeFile("zattrsFilters", ZARRAY_FILE, zarray("filters", "[]"));
 		writeFile("zattrsFilters", ZATTRS_FILE, "{\"filters\":null}");
-		final N5DirectoryPath nullFilters = N5DirectoryPath.of("nullFilters");
-		final N5DirectoryPath zattrsFilters = N5DirectoryPath.of("zattrsFilters");
 		final Type[] listTypes = {
 				Collection.class,
 				List.class,
@@ -187,15 +187,54 @@ public class ZarrV2DialectTest {
 				TypeToken.getParameterized(List.class, Filter.class).getType()};
 		// NB: run twice: second iteration may use what the first iteration cached
 		for (int i = 0; i < 2; i++) {
-			for (final Type type : listTypes)
-				assertEquals(type.getTypeName(), Collections.emptyList(), dialect.getAttribute(nullFilters, "filters", type));
-			for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
-				assertThrows(type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(nullFilters, "filters", type));
-			// NB: Object is left out, because n5 core returns null for a json
-			// null read as Object (or Map), instead of throwing.
-			for (final Type type : listTypes)
-				if (type != Object.class)
-					assertThrows(type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(zattrsFilters, "filters", type));
+			for (final String p : new String[]{"nullFilters", "zattrsFilters"}) {
+				final N5DirectoryPath path = N5DirectoryPath.of(p);
+				for (final Type type : listTypes)
+					assertEquals(p + ": " + type.getTypeName(), Collections.emptyList(), dialect.getAttribute(path, "filters", type));
+				for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
+					assertThrows(p + ": " + type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(path, "filters", type));
+			}
+		}
+	}
+
+	/**
+	 * getAttribute reads from the attributes as returned by getAttributes
+	 * (which depend on mergeAttributes): "/" is the whole attribute tree, keys
+	 * of .zarray/.zgroup are only visible if merged, and a path for which
+	 * getAttributes returns null has no attributes.
+	 */
+	@Test
+	public void testGetAttributeMatchesGetAttributes() throws IOException {
+
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		writeFile("dataset", ZATTRS_FILE, "{\"a\":1,\"order\":\"user\"}");
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("emptyGroup", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("emptyGroup", ZATTRS_FILE, "{}");
+		writeFile("orphan", ZATTRS_FILE, "{\"a\":1}"); // neither group nor dataset
+		final String[] paths = {"dataset", "group", "emptyGroup", "orphan", "missing"};
+		for (final boolean merge : new boolean[]{false, true}) {
+			try (final ZarrKeyValueWriter writer = new ZarrKeyValueWriter(
+					new FileSystemKeyValueRoot(root.toString()), new GsonBuilder(), false, merge, ".", cacheMeta)) {
+				final ContainerDialect d = writer.getContainerDialect();
+				// NB: run twice: second iteration may use what the first iteration cached
+				for (int i = 0; i < 2; i++) {
+					for (final String p : paths) {
+						final N5DirectoryPath path = N5DirectoryPath.of(p);
+						final String msg = "merge=" + merge + ", " + p;
+						final JsonObject attributes = d.getAttributes(path);
+						assertEquals(msg, attributes, d.getAttribute(path, "/", JsonObject.class));
+						for (final String key : new String[]{"a", "zarr_format", "shape", "order"}) {
+							final JsonElement expected = attributes == null ? null : attributes.get(key);
+							assertEquals(msg + ", " + key, expected, d.getAttribute(path, key, JsonElement.class));
+						}
+					}
+					// .zattrs takes precedence over .zarray when merged
+					assertEquals("user", d.getAttribute(N5DirectoryPath.of("dataset"), "order", String.class));
+					assertEquals(merge ? Integer.valueOf(2) : null, d.getAttribute(N5DirectoryPath.of("dataset"), "zarr_format", Integer.class));
+					assertEquals(merge ? Integer.valueOf(2) : null, d.getAttribute(N5DirectoryPath.of("group"), "zarr_format", Integer.class));
+				}
+			}
 		}
 	}
 
