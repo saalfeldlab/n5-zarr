@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
+import org.janelia.saalfeldlab.n5.Compression;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
@@ -195,6 +196,31 @@ public class ZarrV2DialectTest {
 			for (final Type type : listTypes)
 				if (type != Object.class)
 					assertThrows(type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(zattrsFilters, "filters", type));
+		}
+	}
+
+	/**
+	 * With mapN5Attributes, the N5 dataset attribute keys are read from the
+	 * dataset attributes (in N5 order). Reading them as the wrong type throws
+	 * N5ClassCastException.
+	 */
+	@Test
+	public void testGetAttributeMappedN5Attributes() throws IOException {
+
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		final N5DirectoryPath dataset = N5DirectoryPath.of("dataset");
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			assertArrayEquals(new long[]{10, 20}, dialect.getAttribute(dataset, DatasetAttributes.DIMENSIONS_KEY, long[].class));
+			assertArrayEquals(new int[]{5, 4}, dialect.getAttribute(dataset, DatasetAttributes.BLOCK_SIZE_KEY, int[].class));
+			assertEquals(DataType.UINT8, dialect.getAttribute(dataset, DatasetAttributes.DATA_TYPE_KEY, DataType.class));
+			assertTrue(dialect.getAttribute(dataset, DatasetAttributes.COMPRESSION_KEY, Compression.class) instanceof RawCompression);
+			for (final String key : new String[]{
+					DatasetAttributes.DIMENSIONS_KEY,
+					DatasetAttributes.BLOCK_SIZE_KEY,
+					DatasetAttributes.DATA_TYPE_KEY,
+					DatasetAttributes.COMPRESSION_KEY})
+				assertThrows(key, N5ClassCastException.class, () -> dialect.getAttribute(dataset, key, Integer.class));
 		}
 	}
 

@@ -155,15 +155,22 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		if (mapN5Attributes && mappedN5Attributes.contains(normalizedAttributePath)) {
 			final DatasetAttributes attr = getDatasetAttributes(path);
 			if (attr != null) {
-				switch (normalizedAttributePath) {
-				case DatasetAttributes.DIMENSIONS_KEY:
-					return parseAttributeElement(gson.toJsonTree(attr.getDimensions()), gson, type);
-				case DatasetAttributes.BLOCK_SIZE_KEY:
-					return parseAttributeElement(gson.toJsonTree(attr.getBlockSize()), gson, type);
-				case DatasetAttributes.DATA_TYPE_KEY:
-					return parseAttributeElement(gson.toJsonTree(attr.getDataType()), gson, type);
-				case DatasetAttributes.COMPRESSION_KEY:
-					return parseAttributeElement(gson.toJsonTree(attr.getCompression()), gson, type);
+				try {
+					switch (normalizedAttributePath) {
+					case DatasetAttributes.DIMENSIONS_KEY:
+						return parseAttributeElement(gson.toJsonTree(attr.getDimensions()), gson, type);
+					case DatasetAttributes.BLOCK_SIZE_KEY:
+						return parseAttributeElement(gson.toJsonTree(attr.getBlockSize()), gson, type);
+					case DatasetAttributes.DATA_TYPE_KEY:
+						return parseAttributeElement(gson.toJsonTree(attr.getDataType()), gson, type);
+					case DatasetAttributes.COMPRESSION_KEY:
+						return parseAttributeElement(gson.toJsonTree(attr.getCompression()), gson, type);
+					}
+				} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+					// NB: The mapped values are valid (they come from the dataset
+					// attributes), so parsing only fails if the requested type is
+					// wrong.
+					throw new N5ClassCastException(e);
 				}
 			}
 		}
