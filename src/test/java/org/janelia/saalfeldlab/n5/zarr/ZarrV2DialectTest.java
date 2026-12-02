@@ -11,14 +11,18 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
 import java.io.IOException;
+import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
@@ -26,6 +30,7 @@ import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
 import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
 import org.janelia.saalfeldlab.n5.GzipCompression;
+import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
@@ -155,6 +160,41 @@ public class ZarrV2DialectTest {
 			final DatasetAttributes fOrder = dialect.getDatasetAttributes(N5DirectoryPath.of("fOrder"));
 			assertArrayEquals(new long[]{20, 10}, fOrder.getDimensions());
 			assertArrayEquals(new int[]{4, 5}, fOrder.getBlockSize());
+		}
+	}
+
+	/**
+	 * {@code "filters": null} in .zarray (Zarr v2 for "no filters") is read as
+	 * an empty list, but only for types that accept a {@code List}. For other
+	 * types, and for a user attribute "filters" in .zattrs, it is an ordinary
+	 * json null.
+	 */
+	@Test
+	public void testGetAttributeNullFilters() throws IOException {
+
+		writeFile("nullFilters", ZARRAY_FILE, zarray());
+		writeFile("zattrsFilters", ZARRAY_FILE, zarray("filters", "[]"));
+		writeFile("zattrsFilters", ZATTRS_FILE, "{\"filters\":null}");
+		final N5DirectoryPath nullFilters = N5DirectoryPath.of("nullFilters");
+		final N5DirectoryPath zattrsFilters = N5DirectoryPath.of("zattrsFilters");
+		final Type[] listTypes = {
+				Collection.class,
+				List.class,
+				Iterable.class,
+				Object.class,
+				TypeToken.getParameterized(Collection.class, Filter.class).getType(),
+				TypeToken.getParameterized(List.class, Filter.class).getType()};
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final Type type : listTypes)
+				assertEquals(type.getTypeName(), Collections.emptyList(), dialect.getAttribute(nullFilters, "filters", type));
+			for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
+				assertThrows(type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(nullFilters, "filters", type));
+			// NB: Object is left out, because n5 core returns null for a json
+			// null read as Object (or Map), instead of throwing.
+			for (final Type type : listTypes)
+				if (type != Object.class)
+					assertThrows(type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(zattrsFilters, "filters", type));
 		}
 	}
 

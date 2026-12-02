@@ -8,6 +8,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.reflect.TypeToken;
 import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.Collections;
@@ -106,14 +107,35 @@ public final class ZarrV2Dialect implements ContainerDialect {
 
 		final JsonObject root = readAttributesJsonObject(path, filename);
 
+		if (isNullFilters(root, filename, normalizedAttributePath)
+				&& TypeToken.get(type).getRawType().isAssignableFrom(List.class)) {
+			@SuppressWarnings("unchecked")
+			final T empty = (T) Collections.emptyList();
+			return empty;
+		}
+
 		try {
 			return GsonUtils.readAttribute(root, normalizedAttributePath, type, gson);
 		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
-			if (normalizedAttributePath.equals("filters") && root.get("filters").isJsonNull()) {
-				return (T) Collections.EMPTY_LIST;
-			}
 			throw new N5ClassCastException(e);
 		}
+	}
+
+	/**
+	 * Whether {@code normalizedAttributePath} is the "filters" attribute of a
+	 * {@code .zarray} that has {@code "filters": null}, which is how Zarr v2
+	 * stores "no filters". {@link #getAttribute} reports it as an empty list
+	 * to callers that ask for a {@code List} (or a supertype).
+	 */
+	private static boolean isNullFilters(
+			final JsonObject root,
+			final String filename,
+			final String normalizedAttributePath) {
+
+		if (root == null || !filename.equals(ZARRAY_FILE) || !normalizedAttributePath.equals(ZArrayAttributes.filtersKey))
+			return false;
+		final JsonElement filters = root.get(ZArrayAttributes.filtersKey);
+		return filters != null && filters.isJsonNull();
 	}
 
 	private static final List<String> mappedN5Attributes = Arrays.asList(
