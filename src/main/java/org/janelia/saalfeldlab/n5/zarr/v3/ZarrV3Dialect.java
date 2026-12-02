@@ -95,7 +95,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	 * 		the attribute type
 	 *
 	 * @return the attribute, or {@code null} if "zarr.json" or the attribute
-	 * 		does not exist
+	 * does not exist
 	 *
 	 * @throws N5IOException
 	 * 		if "zarr.json" cannot be read
@@ -211,14 +211,14 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	 * 		the path of the group or dataset for which to read the attributes.
 	 *
 	 * @return the attributes as a json object, or {@code null} if the
-	 * 		attributes file does not exist
+	 * attributes file does not exist
 	 *
 	 * @throws N5IOException
 	 * 		if "zarr.json" cannot be read
 	 * @throws N5JsonParseException
 	 * 		if "zarr.json" is empty, or cannot be parsed as json,
 	 * 		or is json but not an object (an array, a primitive, or
-	 * 		{@code null}).
+	 *        {@code null}).
 	 */
 	public JsonObject getRawAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
@@ -247,6 +247,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	 * @param attributePath
 	 * @param attribute
 	 * @param <T>
+	 *
 	 * @throws N5IOException
 	 */
 	public <T> void setRawAttribute(
@@ -271,6 +272,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	 *
 	 * @param path
 	 * @param attributes
+	 *
 	 * @throws N5IOException
 	 */
 	public void setRawAttributes(
@@ -304,7 +306,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			return;
 
 		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if ( attrRoot == null )
+		if (attrRoot == null)
 			attrRoot = new JsonObject();
 
 		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
@@ -335,7 +337,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 		final JsonObject rootObj = root.getAsJsonObject();
 		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if ( attrRoot == null )
+		if (attrRoot == null)
 			return false;
 
 		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
@@ -361,7 +363,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 		final JsonObject rootObj = root.getAsJsonObject();
 		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if ( attrRoot == null )
+		if (attrRoot == null)
 			return null;
 
 		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
