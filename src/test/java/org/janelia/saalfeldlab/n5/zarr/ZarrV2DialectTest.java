@@ -266,6 +266,87 @@ public class ZarrV2DialectTest {
 	}
 
 	/**
+	 * Creating a group creates it and all missing parent groups. An existing
+	 * group is not changed. A dataset cannot be a group, or have children, so
+	 * creating a group at, or underneath, a dataset is an IO error, and
+	 * nothing is written.
+	 */
+	@Test
+	public void testCreateGroup() throws IOException {
+
+		final String zgroup = "{\"zarr_format\":2,\"x\":1}";
+		writeFile("group", ZGROUP_FILE, zgroup);
+		writeFile("group", ZATTRS_FILE, "{\"a\":1}");
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final String path : new String[]{"", "/", "new", "a/b/c", "group"}) {
+				dialect.createGroup(N5DirectoryPath.of(path));
+				assertTrue(path, dialect.groupExists(N5DirectoryPath.of(path)));
+			}
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("a")));
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("a/b")));
+			for (final String path : new String[]{"dataset", "dataset/child", "dataset/child/deeper"})
+				assertIOError(path, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+			assertTrue(dialect.datasetExists(N5DirectoryPath.of("dataset")));
+		}
+		assertEquals(zgroup, readFile("group", ZGROUP_FILE));
+		assertEquals("{\"a\":1}", readFile("group", ZATTRS_FILE));
+		assertFalse(Files.exists(root.resolve("new").resolve(ZATTRS_FILE)));
+		assertFalse(Files.exists(root.resolve("dataset").resolve(ZGROUP_FILE)));
+		assertFalse(Files.exists(root.resolve("dataset").resolve("child")));
+	}
+
+	/**
+	 * Creating a group at, or underneath, a regular file is an IO error.
+	 */
+	@Test
+	public void testCreateGroupIOError() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String path : new String[]{"afile", "afile/deeper"})
+				assertIOError(path, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+		assertEquals(3, Files.size(root.resolve("afile")));
+	}
+
+	/**
+	 * Creating a group at, or underneath, a path with a malformed .zgroup or
+	 * .zarray throws N5JsonParseException, and nothing is written.
+	 */
+	@Test
+	public void testCreateGroupMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"zgroupMalformed", ZGROUP_FILE, "{ not json"},
+				{"zgroupEmpty", ZGROUP_FILE, ""},
+				{"zgroupArray", ZGROUP_FILE, "[1,2]"},
+				{"zgroupFormat3", ZGROUP_FILE, "{\"zarr_format\":3}"},
+				{"zarrayMalformed", ZARRAY_FILE, "{ not json"},
+				{"zarrayArray", ZARRAY_FILE, "[1,2]"},
+				{"zarrayShapeNegative", ZARRAY_FILE, zarray("shape", "[-20,10]")}};
+		for (final String[] c : malformed)
+			writeFile(c[0], c[1], c[2]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				for (final String path : new String[]{c[0], c[0] + "/child"})
+					assertThrows(path, N5JsonParseException.class, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+		for (final String[] c : malformed) {
+			assertEquals(c[0], c[2], readFile(c[0], c[1]));
+			assertFalse(c[0], Files.exists(root.resolve(c[0]).resolve("child")));
+			if (c[1].equals(ZARRAY_FILE))
+				assertFalse(c[0], Files.exists(root.resolve(c[0]).resolve(ZGROUP_FILE)));
+		}
+	}
+
+	private String readFile(final String group, final String filename) throws IOException {
+
+		return new String(Files.readAllBytes(root.resolve(group).resolve(filename)), StandardCharsets.UTF_8);
+	}
+
+	/**
 	 * setDatasetAttributes with the attributes of the dataset (normalizing),
 	 * and then with {@code withDimensions}, changes only "shape" in .zarray.
 	 * Everything else, in particular non-default order, dimension separator,

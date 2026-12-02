@@ -461,14 +461,15 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 	@Override
 	public void createGroup(
-			final N5DirectoryPath path) throws N5IOException {
+			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
 
 		// Avoid hitting the backend if this path is already a group according to the cache.
 		// If path is a dataset then throw an exception to avoid overwriting / invalidating existing data.
+		// NB: In Zarr, a dataset cannot be a group, or have children (via the recursion below).
 		if (groupExists(path)) {
 			return;
 		} else if (datasetExists(path)) {
-			throw new N5Exception("Can't make a group on existing dataset.");
+			throw new N5IOException("Can't make a group on an existing dataset: " + path);
 		}
 
 		if (path.parent() != null)

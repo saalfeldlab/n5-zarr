@@ -151,6 +151,82 @@ public class ZarrV3DialectTest {
 	}
 
 	/**
+	 * Creating a group creates it and all missing parent groups. An existing
+	 * group is not changed. A dataset cannot be a group, or have children, so
+	 * creating a group at, or underneath, a dataset is an IO error, and
+	 * nothing is written.
+	 */
+	@Test
+	public void testCreateGroup() throws IOException {
+
+		final String group = "{\"zarr_format\":3,\"node_type\":\"group\",\"attributes\":{\"a\":1}}";
+		writeFile("group", ZARR_KEY, group);
+		final String dataset = zarrJson();
+		writeFile("dataset", ZARR_KEY, dataset);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final String path : new String[]{"", "/", "new", "a/b/c", "group"}) {
+				dialect.createGroup(N5DirectoryPath.of(path));
+				assertTrue(path, dialect.groupExists(N5DirectoryPath.of(path)));
+			}
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("a")));
+			assertTrue(dialect.groupExists(N5DirectoryPath.of("a/b")));
+			for (final String path : new String[]{"dataset", "dataset/child", "dataset/child/deeper"})
+				assertIOError(path, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+			assertTrue(dialect.datasetExists(N5DirectoryPath.of("dataset")));
+		}
+		assertEquals(group, readFile("group", ZARR_KEY));
+		assertEquals(dataset, readFile("dataset", ZARR_KEY));
+		assertFalse(Files.exists(root.resolve("dataset").resolve("child")));
+	}
+
+	/**
+	 * Creating a group at, or underneath, a regular file is an IO error.
+	 */
+	@Test
+	public void testCreateGroupIOError() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String path : new String[]{"afile", "afile/deeper"})
+				assertIOError(path, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+		assertEquals(3, Files.size(root.resolve("afile")));
+	}
+
+	/**
+	 * Creating a group at, or underneath, a path with a malformed zarr.json
+	 * throws N5JsonParseException, and nothing is written.
+	 */
+	@Test
+	public void testCreateGroupMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"format2", "{\"zarr_format\":2,\"node_type\":\"group\"}"},
+				{"nodeTypeUnknown", "{\"zarr_format\":3,\"node_type\":\"nope\"}"},
+				{"arrayShapeMissing", zarrJson("shape", null)}};
+		for (final String[] c : malformed)
+			writeFile(c[0], ZARR_KEY, c[1]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				for (final String path : new String[]{c[0], c[0] + "/child"})
+					assertThrows(path, N5JsonParseException.class, () -> dialect.createGroup(N5DirectoryPath.of(path)));
+		for (final String[] c : malformed) {
+			assertEquals(c[0], c[1], readFile(c[0], ZARR_KEY));
+			assertFalse(c[0], Files.exists(root.resolve(c[0]).resolve("child")));
+		}
+	}
+
+	private String readFile(final String group, final String filename) throws IOException {
+
+		return new String(Files.readAllBytes(root.resolve(group).resolve(filename)), StandardCharsets.UTF_8);
+	}
+
+	/**
 	 * setDatasetAttributes with the attributes of the dataset (normalizing),
 	 * and then with {@code withDimensions}, changes only "shape" in zarr.json.
 	 * Everything else, in particular non-default chunk key encoding, data
