@@ -18,7 +18,7 @@ import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
  * @author Stephan Saalfeld &lt;saalfelds@janelia.hhmi.org&gt;
  *
  */
-public class ZarrDatasetAttributes extends DatasetAttributes {
+public final class ZarrDatasetAttributes extends DatasetAttributes {
 
 	protected final ZArrayAttributes zarray;
 	protected final transient byte[] fillBytes;
@@ -75,6 +75,32 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 
 	public ZArrayAttributes getZArrayAttributes() {
 		return zarray;
+	}
+
+	/**
+	 * Returns a copy of these {@code ZarrDatasetAttributes} with the given
+	 * {@code dimensions} (in N5 order). Everything else in .zarray (chunks,
+	 * dtype, compressor, fill value, order, dimension separator, filters) is
+	 * kept.
+	 */
+	@Override
+	public ZarrDatasetAttributes withDimensions(final long[] dimensions) {
+
+		if (dimensions.length != getNumDimensions())
+			throw new IllegalArgumentException("Expected " + getNumDimensions() + " dimensions, but got " + dimensions.length);
+		final long[] shape = dimensions.clone();
+		if (isRowMajor())
+			ArrayUtils.reverse(shape);
+		return new ZarrDatasetAttributes(new ZArrayAttributes(
+				zarray.getZarrFormat(),
+				shape,
+				zarray.getChunks().clone(),
+				zarray.getDType(),
+				zarray.getCompressor(),
+				zarray.getFillValueJson(),
+				zarray.getOrder(),
+				zarray.getDimensionSeparator(),
+				zarray.getFilters()));
 	}
 
 	public boolean isRowMajor() {

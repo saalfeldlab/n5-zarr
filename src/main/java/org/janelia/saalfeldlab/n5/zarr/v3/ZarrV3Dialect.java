@@ -383,21 +383,80 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		return obj;
 	}
 
-	@Override
-	public void setDatasetAttributes(
-			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException {
+	/**
+	 * Returns {@code attributes} as {@code ZarrV3DatasetAttributes}.
+	 *
+	 * @throws IllegalArgumentException
+	 * 		if {@code attributes} are not {@code ZarrV3DatasetAttributes}
+	 */
+	private static ZarrV3DatasetAttributes zarrV3DatasetAttributes(final DatasetAttributes attributes) {
 
-		JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (root == null || !root.isJsonObject())
-			root = new JsonObject();
+		if (!(attributes instanceof ZarrV3DatasetAttributes))
+			throw new IllegalArgumentException("Expected " + ZarrV3DatasetAttributes.class.getSimpleName() + ", but got "
+					+ (attributes == null ? null : attributes.getClass().getName()));
+		return (ZarrV3DatasetAttributes) attributes;
+	}
+
+	/**
+	 * Writes {@code attributes} into the zarr.json at {@code path}. If there
+	 * is a zarr.json already, the dataset attributes are replaced while
+	 * other keys (e.g., user "attributes") are kept. Otherwise, a new zarr.json
+	 * is written.
+	 *
+	 * @throws N5IOException
+	 * 		if zarr.json cannot be read or written
+	 * @throws N5JsonParseException
+	 * 		if the existing zarr.json cannot be parsed as a json object (nothing
+	 * 		is written)
+	 */
+	private void writeDatasetAttributes(
+			final N5DirectoryPath path,
+			final ZarrV3DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
 
 		// NB: We serialize to a JsonObject because ZarrV3DatasetAttributes.asMap()
 		// is not overridden from DatasetAttributes, so will have the wrong attributes.
-		final JsonElement json = gson.toJsonTree((ZarrV3DatasetAttributes) attributes);
-		json.getAsJsonObject().asMap().forEach(root.getAsJsonObject()::add);
+		final JsonElement json = gson.toJsonTree(attributes);
 
+		JsonObject root = getRawAttributes(path);
+		if (root == null) {
+			root = json.getAsJsonObject();
+		} else {
+			json.getAsJsonObject().asMap().forEach(root::add);
+		}
 		store.writeAttributesJson(path, ZARR_KEY, root, gson);
+	}
+
+	@Override
+	public void setDatasetAttributes(
+			final N5DirectoryPath path,
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
+
+		final ZarrV3DatasetAttributes zarrAttributes = zarrV3DatasetAttributes(attributes);
+		if (!datasetExists(path))
+			throw new N5IOException("Not a dataset: " + path);
+
+		writeDatasetAttributes(path, zarrAttributes);
+	}
+
+	@Override
+	public void createDataset(
+			final N5DirectoryPath path,
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
+
+		final ZarrV3DatasetAttributes zarrAttributes = zarrV3DatasetAttributes(attributes);
+
+		// NB: Create explicit parent groups, as ZarrV2Dialect.createDataset does. The v3 spec
+		// requires this: "Creating an array at path P implies the existence of groups at all
+		// ancestor paths of P", and every group must have its own zarr.json. Implicit groups --
+		// an intermediate node with no metadata document -- were part of the provisional v3 spec
+		// and were removed in zarr-specs PR #292 (merged 2024-08-26), reinforced by PR #350; a
+		// stale non-normative example in the spec still describes them. Without this, neither
+		// groupExists nor exists reports the parents of a nested dataset.
+		if (path.parent() != null)
+			createGroup(path.parent());
+
+		store.createDirectories(path);
+		writeDatasetAttributes(path, zarrAttributes);
 	}
 
 	@Override
@@ -416,28 +475,6 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			createGroup(path.parent());
 
 		store.writeAttributesJson(path, ZARR_KEY, groupAttr.deepCopy(), gson);
-	}
-
-	@Override
-	public void createDataset(
-			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException {
-
-		// TODO: revise createDataset / setDatasetAttributes / setAttributes
-		//       implemenetation and javadoc
-		//       to make it clear when something is created and when non-existence is an error.
-
-		// NB: Create explicit parent groups, as ZarrV2Dialect.createDataset does. The v3 spec
-		// requires this: "Creating an array at path P implies the existence of groups at all
-		// ancestor paths of P", and every group must have its own zarr.json. Implicit groups --
-		// an intermediate node with no metadata document -- were part of the provisional v3 spec
-		// and were removed in zarr-specs PR #292 (merged 2024-08-26), reinforced by PR #350; a
-		// stale non-normative example in the spec still describes them. Without this, neither
-		// groupExists nor exists reports the parents of a nested dataset.
-		if (path.parent() != null)
-			createGroup(path.parent());
-
-		setDatasetAttributes(path, attributes);
 	}
 
 	@Override

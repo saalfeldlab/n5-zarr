@@ -13,6 +13,7 @@ import static org.junit.Assert.assertTrue;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -39,6 +40,7 @@ import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.RawCompression;
+import org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -260,6 +262,112 @@ public class ZarrV2DialectTest {
 					DatasetAttributes.DATA_TYPE_KEY,
 					DatasetAttributes.COMPRESSION_KEY})
 				assertThrows(key, N5ClassCastException.class, () -> dialect.getAttribute(dataset, key, Integer.class));
+		}
+	}
+
+	/**
+	 * setDatasetAttributes with the attributes of the dataset (normalizing),
+	 * and then with {@code withDimensions}, changes only "shape" in .zarray.
+	 * Everything else, in particular non-default order, dimension separator,
+	 * dtype (byte order), fill value, and compressor, is kept, and so are the
+	 * user attributes in .zattrs.
+	 */
+	@Test
+	public void testSetDatasetAttributesWithDimensions() throws IOException {
+
+		final String nonDefault = zarray()
+				.replace("\"order\":\"C\"", "\"order\":\"F\"")
+				.replace("\"dimension_separator\":\".\"", "\"dimension_separator\":\"/\"")
+				.replace("\"<u1\"", "\">i2\"")
+				.replace("\"fill_value\":0", "\"fill_value\":7")
+				.replace("\"compressor\":null", "\"compressor\":{\"id\":\"gzip\",\"level\":5}");
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			// NB: a separate dataset per iteration, because the cache skips unchanged writes
+			final String p = "dataset" + i;
+			writeFile(p, ZARRAY_FILE, nonDefault);
+			writeFile(p, ZATTRS_FILE, "{\"a\":1}");
+			final N5DirectoryPath path = N5DirectoryPath.of(p);
+
+			dialect.setDatasetAttributes(path, dialect.getDatasetAttributes(path));
+			final JsonObject normalized = readJson(p, ZARRAY_FILE);
+			assertEquals(JsonParser.parseString("[20,10]"), normalized.get("shape"));
+			assertEquals("F", normalized.get("order").getAsString());
+			assertEquals("/", normalized.get("dimension_separator").getAsString());
+			assertEquals(">i2", normalized.get("dtype").getAsString());
+			assertEquals(7, normalized.get("fill_value").getAsInt());
+			assertEquals("gzip", normalized.getAsJsonObject("compressor").get("id").getAsString());
+
+			final DatasetAttributes resized = dialect.getDatasetAttributes(path).withDimensions(new long[]{30, 40});
+			dialect.setDatasetAttributes(path, resized);
+			final JsonObject json = readJson(p, ZARRAY_FILE);
+			assertEquals(JsonParser.parseString("[30,40]"), json.remove("shape")); // F order
+			normalized.remove("shape");
+			assertEquals(normalized, json);
+			assertArrayEquals(new long[]{30, 40}, dialect.getDatasetAttributes(path).getDimensions());
+			assertEquals(JsonParser.parseString("{\"a\":1}"), readJson(p, ZATTRS_FILE));
+		}
+	}
+
+	private JsonObject readJson(final String group, final String filename) throws IOException {
+
+		return JsonParser.parseString(new String(Files.readAllBytes(root.resolve(group).resolve(filename)), StandardCharsets.UTF_8)).getAsJsonObject();
+	}
+
+	/**
+	 * createDataset and setDatasetAttributes require ZarrDatasetAttributes,
+	 * and throw IllegalArgumentException (writing nothing) for a plain
+	 * DatasetAttributes, or the DatasetAttributes of another format.
+	 */
+	@Test
+	public void testDatasetAttributesWrongType() throws IOException {
+
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		final byte[] zarray = Files.readAllBytes(root.resolve("dataset").resolve(ZARRAY_FILE));
+		final DatasetAttributes[] wrongTypes = {
+				new DatasetAttributes(new long[]{30, 40}, new int[]{3, 4}, DataType.INT16),
+				ZarrV3DatasetAttributes.from(new DatasetAttributes(new long[]{30, 40}, new int[]{3, 4}, DataType.INT16), "/", "0")};
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final DatasetAttributes attributes : wrongTypes) {
+				final String msg = attributes.getClass().getSimpleName();
+				assertThrows(msg, IllegalArgumentException.class, () -> dialect.createDataset(N5DirectoryPath.of("new/dataset"), attributes));
+				assertFalse(msg, Files.exists(root.resolve("new")));
+				assertThrows(msg, IllegalArgumentException.class, () -> dialect.createDataset(N5DirectoryPath.of("dataset"), attributes));
+				assertThrows(msg, IllegalArgumentException.class, () -> dialect.setDatasetAttributes(N5DirectoryPath.of("dataset"), attributes));
+				assertArrayEquals(msg, zarray, Files.readAllBytes(root.resolve("dataset").resolve(ZARRAY_FILE)));
+				assertArrayEquals(msg, new long[]{10, 20}, dialect.getDatasetAttributes(N5DirectoryPath.of("dataset")).getDimensions());
+			}
+		}
+	}
+
+	/**
+	 * createDataset on an existing dataset replaces the mandatory dataset
+	 * attributes (.zarray), and keeps the user attributes (.zattrs).
+	 */
+	@Test
+	public void testCreateDatasetKeepsAttributes() throws IOException {
+
+		final DatasetAttributes attributes = n5.getConvertedDatasetAttributes(
+				new DatasetAttributes(new long[]{30, 40}, new int[]{3, 4}, DataType.INT16));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			// NB: a separate dataset per iteration, because the cache skips unchanged writes
+			final String p = "dataset" + i;
+			writeFile(p, ZARRAY_FILE, zarray());
+			writeFile(p, ZATTRS_FILE, "{\"a\":1}");
+			final N5DirectoryPath path = N5DirectoryPath.of(p);
+			// prime the cache
+			assertEquals(Integer.valueOf(1), dialect.getAttribute(path, "a", Integer.class));
+			assertArrayEquals(new long[]{10, 20}, dialect.getDatasetAttributes(path).getDimensions());
+
+			dialect.createDataset(path, attributes);
+
+			final DatasetAttributes created = dialect.getDatasetAttributes(path);
+			assertArrayEquals(new long[]{30, 40}, created.getDimensions());
+			assertArrayEquals(new int[]{3, 4}, created.getBlockSize());
+			assertEquals(DataType.INT16, created.getDataType());
+			assertEquals(Integer.valueOf(1), dialect.getAttribute(path, "a", Integer.class));
 		}
 	}
 

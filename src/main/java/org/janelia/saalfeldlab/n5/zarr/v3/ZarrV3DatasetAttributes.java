@@ -44,7 +44,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 
-public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3Node {
+public final class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3Node {
 
 	private static final long serialVersionUID = 6926530453545002018L;
 
@@ -338,6 +338,27 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 	public String relativeBlockPath(long... gridPosition) {
 
 		return chunkAttributes.getChunkPath(gridPosition);
+	}
+
+	/**
+	 * Returns a copy of these {@code ZarrV3DatasetAttributes} with the given
+	 * {@code dimensions} (in N5 order). Everything else (chunk grid, chunk key
+	 * encoding, data type, fill value, dimension names, codecs) is kept.
+	 */
+	@Override
+	public ZarrV3DatasetAttributes withDimensions(final long[] dimensions) {
+
+		if (dimensions.length != getNumDimensions())
+			throw new IllegalArgumentException("Expected " + getNumDimensions() + " dimensions, but got " + dimensions.length);
+		return new ZarrV3DatasetAttributes(
+				dimensions.clone(),
+				chunkAttributes,
+				zarrDataType,
+				fillValue.isJsonNull() ? null : fillValue.getAsString(),
+				dimensionNames,
+				getBlockCodecInfo(),
+				getDatasetCodecInfos(),
+				getDataCodecInfos());
 	}
 
 	@Deprecated

@@ -445,12 +445,29 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return obj;
 	}
 
+	/**
+	 * Returns {@code attributes} as {@code ZarrDatasetAttributes}.
+	 *
+	 * @throws IllegalArgumentException
+	 * 		if {@code attributes} are not {@code ZarrDatasetAttributes}
+	 */
+	private static ZarrDatasetAttributes zarrDatasetAttributes(final DatasetAttributes attributes) {
+
+		if (!(attributes instanceof ZarrDatasetAttributes))
+			throw new IllegalArgumentException("Expected " + ZarrDatasetAttributes.class.getSimpleName() + ", but got "
+					+ (attributes == null ? null : attributes.getClass().getName()));
+		return (ZarrDatasetAttributes) attributes;
+	}
+
 	@Override
 	public void setDatasetAttributes(
 			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException {
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
 
-		final ZArrayAttributes zarray = ((ZarrDatasetAttributes) attributes).getZArrayAttributes();
+		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
+		if (!datasetExists(path))
+			throw new N5IOException("Not a dataset: " + path);
+
 		final JsonElement json = gson.toJsonTree(zarray);
 		store.writeAttributesJson(path, ZARRAY_FILE, json, gson);
 	}
@@ -460,10 +477,10 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			final N5DirectoryPath path,
 			final DatasetAttributes attributes) throws N5IOException {
 
+		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
 		if (path.parent() != null)
 			createGroup(path.parent());
 
-		final ZArrayAttributes zarray = ((ZarrDatasetAttributes) attributes).getZArrayAttributes();
 		final JsonElement json = gson.toJsonTree(zarray);
 		store.writeAttributesJson(path, ZARRAY_FILE, json, gson);
 	}
