@@ -233,11 +233,27 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		final JsonObject json = getRawAttributes(path);
 		if (json == null)
 			return null;
-		final JsonObject attrs = GsonUtils.asJsonObject(json.get(ATTRIBUTES_KEY),
+		return attributesOf(path, json);
+	}
+
+	/**
+	 * Returns the "attributes" member of {@code root} (the contents of
+	 * zarr.json at {@code path}), or an empty {@code JsonObject} if there is
+	 * none. (The empty {@code JsonObject} is not added to {@code root}.)
+	 *
+	 * @throws N5IOException
+	 * 		if {@code root} is {@code null} ({@code path} is not a group or
+	 * 		dataset)
+	 * @throws N5JsonParseException
+	 * 		if "attributes" is not a json object
+	 */
+	private static JsonObject attributesOf(final N5DirectoryPath path, final JsonObject root) throws N5IOException, N5JsonParseException {
+
+		if (root == null)
+			throw new N5IOException("Not a group or dataset: " + path);
+		final JsonObject attrs = GsonUtils.asJsonObject(root.get(ATTRIBUTES_KEY),
 				() -> "\"" + ATTRIBUTES_KEY + "\" of " + path.resolve(ZARR_KEY).normalPath());
-		if (attrs == null)
-			return new JsonObject();
-		return attrs;
+		return attrs != null ? attrs : new JsonObject();
 	}
 
 	/**
@@ -298,15 +314,12 @@ public final class ZarrV3Dialect implements ContainerDialect {
 			final Map<String, ?> attributes) throws N5IOException, N5JsonParseException {
 
 		final JsonObject root = getRawAttributes(path);
-		if (root == null)
-			throw new N5IOException("Not a group or dataset: " + path);
-		final JsonObject attrs = GsonUtils.asJsonObject(root.get(ATTRIBUTES_KEY),
-				() -> "\"" + ATTRIBUTES_KEY + "\" of " + path.resolve(ZARR_KEY).normalPath());
+		final JsonObject attrs = attributesOf(path, root);
 
 		if (attributes == null || attributes.isEmpty())
 			return;
 
-		final JsonElement inserted = GsonUtils.insertAttributes(attrs == null ? new JsonObject() : attrs, attributes, gson);
+		final JsonElement inserted = GsonUtils.insertAttributes(attrs, attributes, gson);
 		if (!inserted.isJsonObject())
 			throw new IllegalArgumentException(
 					"Attributes must be a JSON object, but setting " + attributes.keySet() + " would replace them with a non-object");
