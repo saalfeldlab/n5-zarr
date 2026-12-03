@@ -323,6 +323,11 @@ public class ZarrV3Test extends AbstractN5Test {
 	@Override
 	public void testReaderCreationIncompatibleVersion() {}
 
+	@Test
+	@Ignore("in zarr, a location without zarr_format is not a valid container")
+	@Override
+	public void testReaderCreationWithoutVersion() {}
+
 	@Override
 	@Test
 	public void testListAttributes()  {
