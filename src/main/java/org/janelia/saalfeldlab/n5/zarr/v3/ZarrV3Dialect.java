@@ -295,25 +295,22 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	@Override
 	public void setAttributes(
 			final N5DirectoryPath path,
-			final Map<String, ?> attributes) throws N5IOException {
+			final Map<String, ?> attributes) throws N5IOException, N5JsonParseException {
 
-		final JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (root == null || !root.isJsonObject())
-			throw new N5IOException(String.format("Directory does not exist: %s", path));
-		final JsonObject rootObj = root.getAsJsonObject();
+		final JsonObject root = getRawAttributes(path);
+		if (root == null)
+			throw new N5IOException("Not a group or dataset: " + path);
+		final JsonObject attrs = GsonUtils.asJsonObject(root.get(ATTRIBUTES_KEY),
+				() -> "\"" + ATTRIBUTES_KEY + "\" of " + path.resolve(ZARR_KEY).normalPath());
 
 		if (attributes == null || attributes.isEmpty())
 			return;
 
-		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if (attrRoot == null)
-			attrRoot = new JsonObject();
-
-		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
-			attrRoot = insertAttribute(attrRoot, attribute.getKey(), attribute.getValue());
-
-		if (attrRoot != rootObj.get(ATTRIBUTES_KEY))
-			rootObj.add(ATTRIBUTES_KEY, attrRoot);
+		final JsonElement inserted = GsonUtils.insertAttributes(attrs == null ? new JsonObject() : attrs, attributes, gson);
+		if (!inserted.isJsonObject())
+			throw new IllegalArgumentException(
+					"Attributes must be a JSON object, but setting " + attributes.keySet() + " would replace them with a non-object");
+		root.add(ATTRIBUTES_KEY, inserted);
 
 		store.writeAttributesJson(path, ZARR_KEY, root, gson);
 	}

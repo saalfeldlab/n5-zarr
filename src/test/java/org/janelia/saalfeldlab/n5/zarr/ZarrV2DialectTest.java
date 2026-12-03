@@ -266,6 +266,278 @@ public class ZarrV2DialectTest {
 	}
 
 	/**
+	 * A writer on the test container, with the given mergeAttributes and
+	 * mapN5Attributes. (The caller closes it.)
+	 */
+	private ZarrKeyValueWriter writer(final boolean merge, final boolean map) {
+
+		return new ZarrKeyValueWriter(new FileSystemKeyValueRoot(root.toString()), new GsonBuilder(), map, merge, ".", cacheMeta);
+	}
+
+	private static JsonObject json(final String json) {
+
+		return JsonParser.parseString(json).getAsJsonObject();
+	}
+
+	private JsonObject readJsonFile(final String group, final String filename) throws IOException {
+
+		return json(readFile(group, filename));
+	}
+
+	/**
+	 * setAttributes modifies the attributes as returned by getAttributes:
+	 * without mergeAttributes only .zattrs (.zgroup and .zarray are not
+	 * changed), with mergeAttributes also the .zgroup or .zarray keys, which
+	 * are written back to their file.
+	 */
+	@Test
+	public void testSetAttributes() throws IOException {
+
+		final Map<String, Object> attributes = new HashMap<>();
+		attributes.put("b/e", 4);
+		attributes.put("d", "x");
+		attributes.put("f/g", true);
+		attributes.put("fill_value", 5);
+		final String zgroup = "{\"zarr_format\":2}";
+		for (final boolean merge : new boolean[]{false, true}) {
+			final String g = "group" + merge;
+			final String n = "noattrs" + merge;
+			final String d = "dataset" + merge;
+			writeFile(g, ZGROUP_FILE, zgroup);
+			writeFile(g, ZATTRS_FILE, "{\"a\":1,\"b\":{\"c\":2},\"d\":3}");
+			writeFile(n, ZGROUP_FILE, zgroup);
+			writeFile(d, ZARRAY_FILE, zarray());
+			writeFile(d, ZATTRS_FILE, "{\"a\":1}");
+			try (final ZarrKeyValueWriter writer = writer(merge, false)) {
+				final ContainerDialect dialect = writer.getContainerDialect();
+				for (final String p : new String[]{g, n, d})
+					dialect.getAttributes(N5DirectoryPath.of(p)); // prime the cache
+				dialect.setAttributes(N5DirectoryPath.of(g), attributes);
+				dialect.setAttributes(N5DirectoryPath.of(n), Collections.singletonMap("a", 1));
+				dialect.setAttributes(N5DirectoryPath.of(d), attributes);
+
+				assertEquals(json("{\"a\":1,\"b\":{\"c\":2,\"e\":4},\"d\":\"x\",\"f\":{\"g\":true},\"fill_value\":5}"), readJsonFile(g, ZATTRS_FILE));
+				assertEquals(json(zgroup), readJsonFile(g, ZGROUP_FILE));
+				assertEquals(json("{\"a\":1}"), readJsonFile(n, ZATTRS_FILE));
+				assertEquals(json(zgroup), readJsonFile(n, ZGROUP_FILE));
+				if (merge) {
+					// "fill_value" is a .zarray key
+					assertEquals(json("{\"a\":1,\"b\":{\"e\":4},\"d\":\"x\",\"f\":{\"g\":true}}"), readJsonFile(d, ZATTRS_FILE));
+					assertEquals(json(zarray("fill_value", "5")), readJsonFile(d, ZARRAY_FILE));
+				} else {
+					assertEquals(json("{\"a\":1,\"b\":{\"e\":4},\"d\":\"x\",\"f\":{\"g\":true},\"fill_value\":5}"), readJsonFile(d, ZATTRS_FILE));
+					assertEquals(json(zarray()), readJsonFile(d, ZARRAY_FILE));
+				}
+				// NB: run twice: second iteration may use what the first iteration cached
+				for (int i = 0; i < 2; i++) {
+					final JsonObject expected = readJsonFile(d, ZATTRS_FILE);
+					if (merge)
+						readJsonFile(d, ZARRAY_FILE).asMap().forEach(expected::add);
+					assertEquals(expected, dialect.getAttributes(N5DirectoryPath.of(d)));
+				}
+			}
+		}
+	}
+
+	/**
+	 * With mapN5Attributes, setAttribute with an N5 dataset attribute key of a
+	 * dataset writes the value to .zarray (in zarr order), with and without
+	 * mergeAttributes (counterpart to getAttribute). An invalid value throws
+	 * IllegalArgumentException, and writes nothing. setAttributes does not map
+	 * (counterpart to getAttributes), and neither does setAttribute for a
+	 * group.
+	 */
+	@Test
+	public void testSetAttributeMappedN5Attributes() throws IOException {
+
+		for (final boolean merge : new boolean[]{false, true}) {
+			final String d = "dataset" + merge;
+			final String unmapped = "unmapped" + merge;
+			final String g = "group" + merge;
+			writeFile(d, ZARRAY_FILE, zarray());
+			writeFile(unmapped, ZARRAY_FILE, zarray());
+			writeFile(g, ZGROUP_FILE, "{\"zarr_format\":2}");
+			try (final ZarrKeyValueWriter writer = writer(merge, true)) {
+				final ContainerDialect dialect = writer.getContainerDialect();
+				for (final String p : new String[]{d, unmapped, g})
+					dialect.getAttributes(N5DirectoryPath.of(p)); // prime the cache
+				final N5DirectoryPath path = N5DirectoryPath.of(d);
+
+				dialect.setAttribute(path, DatasetAttributes.DIMENSIONS_KEY, new long[]{30, 40});
+				dialect.setAttribute(path, DatasetAttributes.BLOCK_SIZE_KEY, new int[]{3, 4});
+				dialect.setAttribute(path, DatasetAttributes.DATA_TYPE_KEY, DataType.INT16);
+				dialect.setAttribute(path, DatasetAttributes.COMPRESSION_KEY, new GzipCompression(5));
+				assertFalse(Files.exists(root.resolve(d).resolve(ZATTRS_FILE)));
+				// NB: run twice: second iteration may use what the first iteration cached
+				for (int i = 0; i < 2; i++) {
+					final DatasetAttributes attributes = dialect.getDatasetAttributes(path);
+					assertArrayEquals(new long[]{30, 40}, attributes.getDimensions());
+					assertArrayEquals(new int[]{3, 4}, attributes.getBlockSize());
+					assertEquals(DataType.INT16, attributes.getDataType());
+					assertTrue(attributes.getCompression() instanceof GzipCompression);
+				}
+				final JsonObject zarray = readJsonFile(d, ZARRAY_FILE);
+				assertEquals(JsonParser.parseString("[40,30]"), zarray.get("shape")); // C order
+				assertEquals(JsonParser.parseString("[4,3]"), zarray.get("chunks"));
+
+				final String before = readFile(d, ZARRAY_FILE);
+				for (final String key : new String[]{DatasetAttributes.DIMENSIONS_KEY, DatasetAttributes.DATA_TYPE_KEY})
+					assertThrows(key, IllegalArgumentException.class, () -> dialect.setAttribute(path, key, Collections.singletonMap("x", 1)));
+				assertEquals(before, readFile(d, ZARRAY_FILE));
+
+				dialect.setAttributes(N5DirectoryPath.of(unmapped), Collections.singletonMap(DatasetAttributes.DIMENSIONS_KEY, new long[]{30, 40}));
+				assertEquals(json(zarray()), readJsonFile(unmapped, ZARRAY_FILE));
+				assertEquals(json("{\"dimensions\":[30,40]}"), readJsonFile(unmapped, ZATTRS_FILE));
+
+				dialect.setAttribute(N5DirectoryPath.of(g), DatasetAttributes.DIMENSIONS_KEY, new long[]{30, 40});
+				assertEquals(json("{\"dimensions\":[30,40]}"), readJsonFile(g, ZATTRS_FILE));
+				assertFalse(Files.exists(root.resolve(g).resolve(ZARRAY_FILE)));
+			}
+		}
+	}
+
+	/**
+	 * Attribute path "/" replaces all attributes. Without mergeAttributes,
+	 * that is .zattrs only.
+	 */
+	@Test
+	public void testSetAttributesReplaceAll() throws IOException {
+
+		final String zgroup = "{\"zarr_format\":2}";
+		writeFile("group", ZGROUP_FILE, zgroup);
+		writeFile("group", ZATTRS_FILE, "{\"a\":1}");
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		writeFile("dataset", ZATTRS_FILE, "{\"a\":1}");
+		try (final ZarrKeyValueWriter writer = writer(false, false)) {
+			final ContainerDialect dialect = writer.getContainerDialect();
+			for (final String p : new String[]{"group", "dataset"}) {
+				dialect.getAttributes(N5DirectoryPath.of(p)); // prime the cache
+				dialect.setAttributes(N5DirectoryPath.of(p), Collections.singletonMap("/", json("{\"b\":2}")));
+				// NB: run twice: second iteration may use what the first iteration cached
+				for (int i = 0; i < 2; i++)
+					assertEquals(p, json("{\"b\":2}"), dialect.getAttributes(N5DirectoryPath.of(p)));
+				assertEquals(p, json("{\"b\":2}"), readJsonFile(p, ZATTRS_FILE));
+			}
+			assertEquals(zgroup, readFile("group", ZGROUP_FILE));
+			assertEquals(zarray(), readFile("dataset", ZARRAY_FILE));
+		}
+	}
+
+	/**
+	 * A {@code null} or empty map changes nothing, and does not create .zattrs.
+	 */
+	@Test
+	public void testSetAttributesEmpty() throws IOException {
+
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		for (final String path : new String[]{"group", "dataset"}) {
+			dialect.setAttributes(N5DirectoryPath.of(path), null);
+			dialect.setAttributes(N5DirectoryPath.of(path), Collections.emptyMap());
+			assertFalse(path, Files.exists(root.resolve(path).resolve(ZATTRS_FILE)));
+		}
+		assertEquals(zarray(), readFile("dataset", ZARRAY_FILE));
+	}
+
+	/**
+	 * Setting attributes of a path that is not a group or dataset (including
+	 * a directory with only .zattrs) is an IO error (also for a {@code null}
+	 * or empty map), and creates or changes nothing.
+	 */
+	@Test
+	public void testSetAttributesOfNonNode() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("plain"));
+		writeFile("orphan", ZATTRS_FILE, "{\"a\":1}");
+		final List<Map<String, ?>> maps = Arrays.asList(Collections.singletonMap("a", 2), Collections.emptyMap(), null);
+		for (final String path : new String[]{"missing", "missing/deeper", "afile", "afile/deeper", "plain", "orphan"})
+			for (final Map<String, ?> map : maps)
+				assertIOError(path, () -> dialect.setAttributes(N5DirectoryPath.of(path), map));
+		assertFalse(Files.exists(root.resolve("missing")));
+		assertEquals(3, Files.size(root.resolve("afile")));
+		assertFalse(Files.exists(root.resolve("plain").resolve(ZATTRS_FILE)));
+		assertEquals("{\"a\":1}", readFile("orphan", ZATTRS_FILE));
+	}
+
+	/**
+	 * Attributes that cannot be read are an IO error.
+	 */
+	@Test
+	public void testSetAttributesUnreadable() throws IOException {
+
+		writeFile("zattrsIsDir", ZGROUP_FILE, "{\"zarr_format\":2}");
+		Files.createDirectories(root.resolve("zattrsIsDir").resolve(ZATTRS_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zattrsIsDir", () -> dialect.setAttributes(N5DirectoryPath.of("zattrsIsDir"), Collections.singletonMap("a", 1)));
+	}
+
+	/**
+	 * Stored .zattrs, .zgroup, or .zarray that cannot be parsed as json
+	 * (including an empty file), or are json but not an object, are a parse
+	 * error, and nothing is written.
+	 */
+	@Test
+	public void testSetAttributesMalformed() throws IOException {
+
+		final String[] contents = {"{ not json", "", "[1,2]", "42", "null"};
+		final List<String[]> malformed = new ArrayList<>();
+		for (int k = 0; k < contents.length; k++) {
+			writeFile("zattrs" + k, ZGROUP_FILE, "{\"zarr_format\":2}");
+			malformed.add(new String[]{"zattrs" + k, ZATTRS_FILE, contents[k]});
+			malformed.add(new String[]{"zgroup" + k, ZGROUP_FILE, contents[k]});
+			malformed.add(new String[]{"zarray" + k, ZARRAY_FILE, contents[k]});
+		}
+		for (final String[] c : malformed)
+			writeFile(c[0], c[1], c[2]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.setAttributes(N5DirectoryPath.of(c[0]), Collections.singletonMap("a", 1)));
+		for (final String[] c : malformed) {
+			assertEquals(c[0], c[2], readFile(c[0], c[1]));
+			if (!c[1].equals(ZATTRS_FILE))
+				assertFalse(c[0], Files.exists(root.resolve(c[0]).resolve(ZATTRS_FILE)));
+		}
+	}
+
+	/**
+	 * Setting attributes such that they would no longer be a json object
+	 * throws {@code IllegalArgumentException}, and writes nothing.
+	 */
+	@Test
+	public void testSetAttributesNonObjectRoot() throws IOException {
+
+		final String zattrs = "{\"a\":1}";
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("group", ZATTRS_FILE, zattrs);
+		writeFile("dataset", ZARRAY_FILE, zarray());
+		writeFile("dataset", ZATTRS_FILE, zattrs);
+		final Object[][] cases = {
+				{"/", 42},
+				{"/", null},
+				{"/", new int[]{1, 2}},
+				{"", 42},
+				{"[0]", 42}};
+		for (final boolean merge : new boolean[]{false, true}) {
+			try (final ZarrKeyValueWriter writer = writer(merge, false)) {
+				final ContainerDialect dialect = writer.getContainerDialect();
+				for (final String p : new String[]{"group", "dataset"}) {
+					for (final Object[] c : cases) {
+						final String message = "merge=" + merge + ", " + p + ": " + c[0] + " -> " + c[1];
+						assertThrows(message, IllegalArgumentException.class,
+								() -> dialect.setAttributes(N5DirectoryPath.of(p), Collections.singletonMap((String)c[0], c[1])));
+						assertEquals(message, zattrs, readFile(p, ZATTRS_FILE));
+					}
+				}
+				assertEquals(zarray(), readFile("dataset", ZARRAY_FILE));
+				assertEquals("{\"zarr_format\":2}", readFile("group", ZGROUP_FILE));
+			}
+		}
+	}
+
+	/**
 	 * Creating a group creates it and all missing parent groups. An existing
 	 * group is not changed. A dataset cannot be a group, or have children, so
 	 * creating a group at, or underneath, a dataset is an IO error, and

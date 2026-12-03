@@ -30,6 +30,7 @@ import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.HierarchyStore;
 import org.janelia.saalfeldlab.n5.serialization.JsonArrayUtils;
 
+import static java.util.Objects.requireNonNullElseGet;
 import static org.janelia.saalfeldlab.n5.GsonUtils.parseAttributeElement;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZARRAY_FILE;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZATTRS_FILE;
@@ -259,7 +260,27 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	public <T> void setAttribute(
 			final N5DirectoryPath path,
 			final String attributePath,
-			final T attribute) throws N5IOException {
+			final T attribute) throws N5IOException, N5JsonParseException {
+
+		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
+
+		// NB: With mapN5Attributes, the N5 dataset attribute keys of a dataset
+		// address .zarray (counterpart to getAttribute).
+		if (mapN5Attributes && mappedN5Attributes.contains(normalizedAttributePath) && datasetExists(path)) {
+			final JsonObject zarray = readAttributesJsonObject(path, ZARRAY_FILE);
+			zarray.add(normalizedAttributePath, gson.toJsonTree(attribute));
+			try {
+				final Order order = order(zarray);
+				redirectDimensions(zarray, order);
+				redirectBlockSize(zarray, order);
+				redirectDataType(zarray);
+				redirectCompression(zarray, gson);
+			} catch (final RuntimeException e) {
+				throw new IllegalArgumentException("Invalid value for " + normalizedAttributePath + ": " + attribute, e);
+			}
+			store.writeAttributesJson(path, ZARRAY_FILE, zarray, gson);
+			return;
+		}
 
 		setAttributes(path, Collections.singletonMap(attributePath, attribute));
 	}
@@ -323,62 +344,54 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return dest;
 	}
 
+	// NB: does not do any attribute mapping (counterpart to getAttributes)
 	@Override
 	public void setAttributes(
 			final N5DirectoryPath path,
-			final Map<String, ?> attributes) throws N5IOException {
+			final Map<String, ?> attributes) throws N5IOException, N5JsonParseException {
 
-		final JsonElement zarray = store.readAttributesJson(path, ZARRAY_FILE, gson);
-		final JsonElement zgroup = store.readAttributesJson(path, ZGROUP_FILE, gson);
+		final JsonObject zarray = readAttributesJsonObject(path, ZARRAY_FILE);
+		final JsonObject zgroup = readAttributesJsonObject(path, ZGROUP_FILE);
 		if (zarray == null && zgroup == null)
-			throw new N5IOException(String.format("Directory does not exist: %s", path));
+			throw new N5IOException("Not a group or dataset: " + path);
+		JsonObject zattrs = requireNonNullElseGet(readAttributesJsonObject(path, ZATTRS_FILE), JsonObject::new);
 
 		if (attributes == null || attributes.isEmpty())
 			return;
 
-		JsonObject obj = new JsonObject();
-
-		final JsonElement zattrs = store.readAttributesJson(path, ZATTRS_FILE, gson);
-		if (zattrs != null) {
-			zattrs.getAsJsonObject().asMap().forEach(obj::add);
+		if (mergeAttributes) {
+			// merge zarray/zgroup attributes into zattrs
+			if (zarray != null) {
+				zarray.asMap().forEach(zattrs::add);
+			} else {
+				zgroup.asMap().forEach(zattrs::add);
+			}
 		}
 
-		if (zarray != null) { // path is an array
+		// merge new attributes into zattrs
+		final JsonElement inserted = GsonUtils.insertAttributes(zattrs, attributes, gson);
+		if (!inserted.isJsonObject())
+			throw new IllegalArgumentException(
+					"Attributes must be a JSON object, but setting " + attributes.keySet() + " would replace them with a non-object");
+		zattrs = inserted.getAsJsonObject();
 
-			// merge existing zarray and new attributes
-			zarray.getAsJsonObject().asMap().forEach(obj::add);
-			obj = GsonUtils.insertAttributes(obj, attributes, gson).getAsJsonObject();
-
-			// map n5 attributes
-			if (mapN5Attributes) {
-				final Order order = order(obj);
-				redirectDimensions(obj, order);
-				redirectBlockSize(obj, order);
-				redirectDataType(obj);
-				redirectCompression(obj, gson);
+		if (mergeAttributes) {
+			// extract zarray/zgroup attributes from zattrs and write them back
+			if (zarray != null) { // path is an array
+				store.writeAttributesJson(path,
+						ZARRAY_FILE,
+						extract(zattrs, ZArrayAttributes.allKeys),
+						gson);
+			} else { // path is a group
+				store.writeAttributesJson(path,
+						ZGROUP_FILE,
+						extract(zattrs, ZARR_FORMAT_KEY),
+						gson);
 			}
-
-			// extract and write zarray attributes
-			store.writeAttributesJson(path,
-					ZARRAY_FILE,
-					extract(obj, ZArrayAttributes.allKeys),
-					gson);
-
-		} else { // path is a group
-
-			// merge existing zgroup and new attributes
-			zgroup.getAsJsonObject().asMap().forEach(obj::add);
-			obj = GsonUtils.insertAttributes(obj, attributes, gson).getAsJsonObject();
-
-			// extract and write zgroup attributes
-			store.writeAttributesJson(path,
-					ZGROUP_FILE,
-					extract(obj, ZARR_FORMAT_KEY),
-					gson);
 		}
 
 		// whatever remains goes into .zattrs
-		store.writeAttributesJson(path, ZATTRS_FILE, obj, gson);
+		store.writeAttributesJson(path, ZATTRS_FILE, zattrs, gson);
 	}
 
 	private boolean removeAttribute(
@@ -475,7 +488,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	@Override
 	public void createDataset(
 			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException {
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
 
 		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
 		if (path.parent() != null)

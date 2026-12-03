@@ -151,6 +151,178 @@ public class ZarrV3DialectTest {
 	}
 
 	/**
+	 * Adds an "attributes" member to a zarr.json.
+	 *
+	 * @param zarrJson
+	 * 		the contents of a zarr.json without an "attributes" member (e.g.,
+	 * 		{@code GROUP} or {@code zarrJson()})
+	 * @param attributes
+	 * 		the json value of the "attributes" member (e.g., {@code "{\"a\":1}"})
+	 *
+	 * @return {@code zarrJson} with the "attributes" member inserted
+	 */
+	private static String withAttributes(final String zarrJson, final String attributes) {
+
+		return zarrJson.replaceFirst("}$", ",\"attributes\":" + attributes + "}");
+	}
+
+	private static JsonObject json(final String json) {
+
+		return JsonParser.parseString(json).getAsJsonObject();
+	}
+
+	/**
+	 * setAttributes modifies the "attributes" member of zarr.json, and keeps
+	 * everything else.
+	 */
+	@Test
+	public void testSetAttributes() throws IOException {
+
+		final Map<String, Object> attributes = new HashMap<>();
+		attributes.put("b/e", 4);
+		attributes.put("d", "x");
+		attributes.put("f/g", true);
+		attributes.put("shape", "user");
+		writeFile("group", ZARR_KEY, withAttributes(GROUP, "{\"a\":1,\"b\":{\"c\":2},\"d\":3}"));
+		writeFile("noattrs", ZARR_KEY, GROUP);
+		writeFile("array", ZARR_KEY, withAttributes(zarrJson(), "{\"a\":1}"));
+		for (final String p : new String[]{"group", "noattrs", "array"})
+			dialect.getAttributes(N5DirectoryPath.of(p)); // prime the cache
+		dialect.setAttributes(N5DirectoryPath.of("group"), attributes);
+		dialect.setAttributes(N5DirectoryPath.of("noattrs"), Collections.singletonMap("a", 1));
+		dialect.setAttributes(N5DirectoryPath.of("array"), attributes);
+		final JsonObject expectedGroup = json("{\"a\":1,\"b\":{\"c\":2,\"e\":4},\"d\":\"x\",\"f\":{\"g\":true},\"shape\":\"user\"}");
+		final JsonObject expectedArray = json("{\"a\":1,\"b\":{\"e\":4},\"d\":\"x\",\"f\":{\"g\":true},\"shape\":\"user\"}");
+		assertEquals(json(withAttributes(GROUP, expectedGroup.toString())), readJson("group"));
+		assertEquals(json(withAttributes(GROUP, "{\"a\":1}")), readJson("noattrs"));
+		assertEquals(json(withAttributes(zarrJson(), expectedArray.toString())), readJson("array"));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			assertEquals(expectedGroup, dialect.getAttributes(N5DirectoryPath.of("group")));
+			assertEquals(json("{\"a\":1}"), dialect.getAttributes(N5DirectoryPath.of("noattrs")));
+			assertEquals(expectedArray, dialect.getAttributes(N5DirectoryPath.of("array")));
+			assertArrayEquals(new long[]{10, 20}, dialect.getDatasetAttributes(N5DirectoryPath.of("array")).getDimensions());
+		}
+	}
+
+	/**
+	 * Attribute path "/" replaces all attributes (the "attributes" member of
+	 * zarr.json), and keeps everything else.
+	 */
+	@Test
+	public void testSetAttributesReplaceAll() throws IOException {
+
+		writeFile("group", ZARR_KEY, withAttributes(GROUP, "{\"a\":1}"));
+		writeFile("array", ZARR_KEY, withAttributes(zarrJson(), "{\"a\":1}"));
+		for (final String p : new String[]{"group", "array"}) {
+			dialect.getAttributes(N5DirectoryPath.of(p)); // prime the cache
+			dialect.setAttributes(N5DirectoryPath.of(p), Collections.singletonMap("/", json("{\"b\":2}")));
+			// NB: run twice: second iteration may use what the first iteration cached
+			for (int i = 0; i < 2; i++)
+				assertEquals(p, json("{\"b\":2}"), dialect.getAttributes(N5DirectoryPath.of(p)));
+		}
+		assertEquals(json(withAttributes(GROUP, "{\"b\":2}")), readJson("group"));
+		assertEquals(json(withAttributes(zarrJson(), "{\"b\":2}")), readJson("array"));
+	}
+
+	/**
+	 * A {@code null} or empty map changes nothing.
+	 */
+	@Test
+	public void testSetAttributesEmpty() throws IOException {
+
+		writeFile("group", ZARR_KEY, GROUP);
+		writeFile("array", ZARR_KEY, zarrJson());
+		for (final String path : new String[]{"group", "array"}) {
+			dialect.setAttributes(N5DirectoryPath.of(path), null);
+			dialect.setAttributes(N5DirectoryPath.of(path), Collections.emptyMap());
+		}
+		assertEquals(GROUP, readFile("group", ZARR_KEY));
+		assertEquals(zarrJson(), readFile("array", ZARR_KEY));
+	}
+
+	/**
+	 * Setting attributes of a path that is not a group or dataset is an IO
+	 * error (also for a {@code null} or empty map), and creates nothing.
+	 */
+	@Test
+	public void testSetAttributesOfNonNode() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("plain"));
+		final java.util.List<Map<String, ?>> maps = Arrays.asList(Collections.singletonMap("a", 1), Collections.emptyMap(), null);
+		for (final String path : new String[]{"missing", "missing/deeper", "afile", "afile/deeper", "plain"})
+			for (final Map<String, ?> map : maps)
+				assertIOError(path, () -> dialect.setAttributes(N5DirectoryPath.of(path), map));
+		assertFalse(Files.exists(root.resolve("missing")));
+		assertEquals(3, Files.size(root.resolve("afile")));
+		assertFalse(Files.exists(root.resolve("plain").resolve(ZARR_KEY)));
+	}
+
+	/**
+	 * A zarr.json that cannot be read is an IO error.
+	 */
+	@Test
+	public void testSetAttributesUnreadable() throws IOException {
+
+		Files.createDirectories(root.resolve("zarrJsonIsDir").resolve(ZARR_KEY));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertIOError("zarrJsonIsDir", () -> dialect.setAttributes(N5DirectoryPath.of("zarrJsonIsDir"), Collections.singletonMap("a", 1)));
+	}
+
+	/**
+	 * A zarr.json that cannot be parsed as json (including an empty file), or
+	 * is json but not an object, or whose "attributes" are not an object, is a
+	 * parse error, and is not overwritten.
+	 */
+	@Test
+	public void testSetAttributesMalformed() throws IOException {
+
+		final String[][] malformed = {
+				{"malformed", "{ not json"},
+				{"empty", ""},
+				{"array", "[1,2]"},
+				{"primitive", "42"},
+				{"jsonnull", "null"},
+				{"attributesArray", withAttributes(GROUP, "[1,2]")},
+				{"attributesPrimitive", withAttributes(GROUP, "42")},
+				{"attributesNull", withAttributes(GROUP, "null")}};
+		for (final String[] c : malformed)
+			writeFile(c[0], ZARR_KEY, c[1]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			for (final String[] c : malformed)
+				assertThrows(c[0], N5JsonParseException.class, () -> dialect.setAttributes(N5DirectoryPath.of(c[0]), Collections.singletonMap("a", 1)));
+		for (final String[] c : malformed)
+			assertEquals(c[0], c[1], readFile(c[0], ZARR_KEY));
+	}
+
+	/**
+	 * Setting attributes such that they would no longer be a json object
+	 * throws {@code IllegalArgumentException}, and writes nothing.
+	 */
+	@Test
+	public void testSetAttributesNonObjectRoot() throws IOException {
+
+		final String content = withAttributes(GROUP, "{\"a\":1}");
+		writeFile("group", ZARR_KEY, content);
+		final Object[][] cases = {
+				{"/", 42},
+				{"/", null},
+				{"/", new int[]{1, 2}},
+				{"", 42},
+				{"[0]", 42}};
+		for (final Object[] c : cases) {
+			final String message = c[0] + " -> " + c[1];
+			assertThrows(message, IllegalArgumentException.class,
+					() -> dialect.setAttributes(N5DirectoryPath.of("group"), Collections.singletonMap((String)c[0], c[1])));
+			assertEquals(message, content, readFile("group", ZARR_KEY));
+			assertEquals(message, json("{\"a\":1}"), dialect.getAttributes(N5DirectoryPath.of("group")));
+		}
+	}
+
+	/**
 	 * Creating a group creates it and all missing parent groups. An existing
 	 * group is not changed. A dataset cannot be a group, or have children, so
 	 * creating a group at, or underneath, a dataset is an IO error, and
