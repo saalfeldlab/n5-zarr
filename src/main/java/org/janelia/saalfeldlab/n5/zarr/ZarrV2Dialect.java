@@ -100,23 +100,6 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return new ZarrV2Dialect(store, gson, mapN5Attributes, mergeAttributes);
 	}
 
-	/**
-	 * Whether {@code normalizedAttributePath} is the "filters" attribute, and
-	 * it is {@code null} in {@code attributes}. ({@code "filters": null} is
-	 * how Zarr v2 stores "no filters" in .zarray.) {@link #getAttribute}
-	 * reports it as an empty list to callers that ask for a {@code List} (or a
-	 * supertype).
-	 */
-	private static boolean isNullFilters(
-			final JsonObject attributes,
-			final String normalizedAttributePath) {
-
-		if (!normalizedAttributePath.equals(ZArrayAttributes.filtersKey))
-			return false;
-		final JsonElement filters = attributes.get(ZArrayAttributes.filtersKey);
-		return filters != null && filters.isJsonNull();
-	}
-
 	private static final List<String> mappedN5Attributes = Arrays.asList(
 			DatasetAttributes.DIMENSIONS_KEY,
 			DatasetAttributes.BLOCK_SIZE_KEY,
@@ -172,6 +155,23 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		}
 	}
 
+	/**
+	 * Whether {@code normalizedAttributePath} is the "filters" attribute, and
+	 * it is {@code null} in {@code attributes}. ({@code "filters": null} is
+	 * how Zarr v2 stores "no filters" in .zarray.) {@link #getAttribute}
+	 * reports it as an empty list to callers that ask for a {@code List} (or a
+	 * supertype).
+	 */
+	private static boolean isNullFilters(
+			final JsonObject attributes,
+			final String normalizedAttributePath) {
+
+		if (!normalizedAttributePath.equals(ZArrayAttributes.filtersKey))
+			return false;
+		final JsonElement filters = attributes.get(ZArrayAttributes.filtersKey);
+		return filters != null && filters.isJsonNull();
+	}
+
 	@Override
 	public DatasetAttributes getDatasetAttributes(
 			final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
@@ -190,6 +190,23 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			// deserializers and the ZarrDatasetAttributes constructor.
 			throw new N5JsonParseException("Invalid dataset attributes in " + path.resolve(ZARRAY_FILE).normalPath(), e);
 		}
+	}
+
+	/**
+	 * Read the attributes file {@code filename} in {@code path}, and require
+	 * it to be a json object.
+	 *
+	 * @return the attributes, or {@code null} if the file does not exist
+	 *
+	 * @throws N5JsonParseException
+	 * 		if the file cannot be parsed as json, or is json but not an object
+	 */
+	private JsonObject readAttributesJsonObject(final N5DirectoryPath path, final String filename)
+			throws N5IOException, N5JsonParseException {
+
+		return GsonUtils.asJsonObject(
+				store.readAttributesJson(path, filename, gson),
+				() -> path.resolve(filename).normalPath());
 	}
 
 	@Override
@@ -211,23 +228,6 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			final N5DirectoryPath path) throws N5IOException, N5NoSuchKeyException {
 
 		return store.listDirectories(path);
-	}
-
-	/**
-	 * Read the attributes file {@code filename} in {@code path}, and require
-	 * it to be a json object.
-	 *
-	 * @return the attributes, or {@code null} if the file does not exist
-	 *
-	 * @throws N5JsonParseException
-	 * 		if the file cannot be parsed as json, or is json but not an object
-	 */
-	private JsonObject readAttributesJsonObject(final N5DirectoryPath path, final String filename)
-			throws N5IOException, N5JsonParseException {
-
-		return GsonUtils.asJsonObject(
-				store.readAttributesJson(path, filename, gson),
-				() -> path.resolve(filename).normalPath());
 	}
 
 	// NB: does not do any attribute mapping
@@ -333,17 +333,6 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		}
 	}
 
-	private static JsonObject extract(final JsonObject src, final String... keys) {
-		final JsonObject dest = new JsonObject();
-		for (final String key : keys) {
-			final JsonElement value = src.remove(key);
-			if (value != null) {
-				dest.add(key, value);
-			}
-		}
-		return dest;
-	}
-
 	// NB: does not do any attribute mapping (counterpart to getAttributes)
 	@Override
 	public void setAttributes(
@@ -392,6 +381,17 @@ public final class ZarrV2Dialect implements ContainerDialect {
 
 		// whatever remains goes into .zattrs
 		store.writeAttributesJson(path, ZATTRS_FILE, zattrs, gson);
+	}
+
+	private static JsonObject extract(final JsonObject src, final String... keys) {
+		final JsonObject dest = new JsonObject();
+		for (final String key : keys) {
+			final JsonElement value = src.remove(key);
+			if (value != null) {
+				dest.add(key, value);
+			}
+		}
+		return dest;
 	}
 
 	private boolean removeAttribute(
