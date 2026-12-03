@@ -12,6 +12,7 @@ import static org.junit.Assert.assertTrue;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
@@ -173,7 +174,8 @@ public class ZarrV2DialectTest {
 	 * {@code "filters": null} (Zarr v2 for "no filters") is read as an empty
 	 * list, but only for types that accept a {@code List}. For other types, it
 	 * is an ordinary json null. This applies to the attributes as returned by
-	 * getAttributes, whether "filters" comes from .zarray or .zattrs.
+	 * getAttributes, whether "filters" comes from .zarray (merged) or .zattrs
+	 * (not merged; when merged, .zarray "filters" would take precedence).
 	 */
 	@Test
 	public void testGetAttributeNullFilters() throws IOException {
@@ -188,16 +190,22 @@ public class ZarrV2DialectTest {
 				Object.class,
 				TypeToken.getParameterized(Collection.class, Filter.class).getType(),
 				TypeToken.getParameterized(List.class, Filter.class).getType()};
-		// NB: run twice: second iteration may use what the first iteration cached
-		for (int i = 0; i < 2; i++) {
-			for (final String p : new String[]{"nullFilters", "zattrsFilters"}) {
-				final N5DirectoryPath path = N5DirectoryPath.of(p);
-				for (final Type type : listTypes)
-					assertEquals(p + ": " + type.getTypeName(), Collections.emptyList(), dialect.getAttribute(path, "filters", type));
-				for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
-					assertThrows(p + ": " + type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(path, "filters", type));
+		try (final ZarrKeyValueWriter noMerge = writer(false, false)) {
+			// NB: run twice: second iteration may use what the first iteration cached
+			for (int i = 0; i < 2; i++) {
+				assertNullFiltersReadAsEmptyList(dialect, "nullFilters", listTypes);
+				assertNullFiltersReadAsEmptyList(noMerge.getContainerDialect(), "zattrsFilters", listTypes);
 			}
 		}
+	}
+
+	private static void assertNullFiltersReadAsEmptyList(final ContainerDialect dialect, final String p, final Type[] listTypes) {
+
+		final N5DirectoryPath path = N5DirectoryPath.of(p);
+		for (final Type type : listTypes)
+			assertEquals(p + ": " + type.getTypeName(), Collections.emptyList(), dialect.getAttribute(path, "filters", type));
+		for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
+			assertThrows(p + ": " + type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(path, "filters", type));
 	}
 
 	/**
@@ -232,8 +240,8 @@ public class ZarrV2DialectTest {
 							assertEquals(msg + ", " + key, expected, d.getAttribute(path, key, JsonElement.class));
 						}
 					}
-					// .zattrs takes precedence over .zarray when merged
-					assertEquals("user", d.getAttribute(N5DirectoryPath.of("dataset"), "order", String.class));
+					// .zarray takes precedence over .zattrs when merged
+					assertEquals(merge ? "C" : "user", d.getAttribute(N5DirectoryPath.of("dataset"), "order", String.class));
 					assertEquals(merge ? Integer.valueOf(2) : null, d.getAttribute(N5DirectoryPath.of("dataset"), "zarr_format", Integer.class));
 					assertEquals(merge ? Integer.valueOf(2) : null, d.getAttribute(N5DirectoryPath.of("group"), "zarr_format", Integer.class));
 				}
@@ -582,6 +590,238 @@ public class ZarrV2DialectTest {
 				assertEquals(zarray(), readFile("dataset", ZARRAY_FILE));
 				assertEquals("{\"zarr_format\":2}", readFile("group", ZGROUP_FILE));
 			}
+		}
+	}
+
+	/**
+	 * Removes a top-level attribute, a nested attribute, an array element
+	 * (later elements shift), an attribute whose name needs escaping, and an
+	 * attribute addressed with "..", from .zattrs, with and without
+	 * mergeAttributes. .zgroup is not changed. Removing a missing attribute
+	 * returns {@code false} and changes nothing.
+	 */
+	@Test
+	public void testRemoveAttribute() throws IOException {
+
+		final String zgroup = "{\"zarr_format\":2}";
+		final String content = "{\"a\":1,\"b\":{\"c\":2,\"d\":3},\"e\":[1,2,3],\"f/g\":4,\"h\":5}";
+		final String[][] cases = {
+				// attribute path, expected attributes after removal
+				{"a", "{\"b\":{\"c\":2,\"d\":3},\"e\":[1,2,3],\"f/g\":4,\"h\":5}"},
+				{"b/c", "{\"a\":1,\"b\":{\"d\":3},\"e\":[1,2,3],\"f/g\":4,\"h\":5}"},
+				{"e[1]", "{\"a\":1,\"b\":{\"c\":2,\"d\":3},\"e\":[1,3],\"f/g\":4,\"h\":5}"},
+				{"f\\/g", "{\"a\":1,\"b\":{\"c\":2,\"d\":3},\"e\":[1,2,3],\"h\":5}"},
+				{"b/../h", "{\"a\":1,\"b\":{\"c\":2,\"d\":3},\"e\":[1,2,3],\"f/g\":4}"}};
+		for (final boolean merge : new boolean[]{false, true}) {
+			try (final ZarrKeyValueWriter writer = writer(merge, false)) {
+				final ContainerDialect dialect = writer.getContainerDialect();
+				for (int k = 0; k < cases.length; k++) {
+					final String group = "group" + k + merge;
+					final String[] c = cases[k];
+					writeFile(group, ZGROUP_FILE, zgroup);
+					writeFile(group, ZATTRS_FILE, content);
+					dialect.getAttributes(N5DirectoryPath.of(group)); // prime the cache
+					assertTrue(c[0], dialect.removeAttribute(N5DirectoryPath.of(group), c[0]));
+					assertEquals(c[0], json(c[1]), readJsonFile(group, ZATTRS_FILE));
+					assertEquals(c[0], zgroup, readFile(group, ZGROUP_FILE));
+				}
+				final String missing = "missing" + merge;
+				writeFile(missing, ZGROUP_FILE, zgroup);
+				writeFile(missing, ZATTRS_FILE, content);
+				for (final String attributePath : new String[]{"x", "a/x", "b/x", "e[3]", "e/x"}) {
+					assertFalse(attributePath, dialect.removeAttribute(N5DirectoryPath.of(missing), attributePath));
+					assertNull(attributePath, dialect.removeAttribute(N5DirectoryPath.of(missing), attributePath, Object.class));
+				}
+				assertEquals(content, readFile(missing, ZATTRS_FILE));
+				assertEquals(zgroup, readFile(missing, ZGROUP_FILE));
+			}
+		}
+	}
+
+	/**
+	 * removeAttribute addresses the attributes as returned by getAttributes:
+	 * without mergeAttributes, the keys of .zarray cannot be removed, with
+	 * mergeAttributes they are removed from .zarray.
+	 */
+	@Test
+	public void testRemoveAttributeZArrayKey() throws IOException {
+
+		for (final boolean merge : new boolean[]{false, true}) {
+			final String d = "dataset" + merge;
+			writeFile(d, ZARRAY_FILE, zarray());
+			writeFile(d, ZATTRS_FILE, "{\"a\":1}");
+			try (final ZarrKeyValueWriter writer = writer(merge, false)) {
+				final ContainerDialect dialect = writer.getContainerDialect();
+				dialect.getAttributes(N5DirectoryPath.of(d)); // prime the cache
+				assertEquals(merge, dialect.removeAttribute(N5DirectoryPath.of(d), "dimension_separator"));
+				assertEquals(json(merge ? zarray("dimension_separator", null) : zarray()), readJsonFile(d, ZARRAY_FILE));
+				assertEquals("{\"a\":1}", readFile(d, ZATTRS_FILE));
+			}
+		}
+	}
+
+	/**
+	 * Removing a typed attribute returns it. An attribute that cannot be read
+	 * as the requested type throws {@code N5ClassCastException}, and is not
+	 * removed.
+	 */
+	@Test
+	public void testRemoveAttributeTyped() throws IOException {
+
+		final String content = "{\"a\":1,\"b\":\"x\"}";
+		writeFile("group", ZGROUP_FILE, "{\"zarr_format\":2}");
+		writeFile("group", ZATTRS_FILE, content);
+		final N5DirectoryPath group = N5DirectoryPath.of("group");
+		dialect.getAttributes(group); // prime the cache
+		assertThrows(N5ClassCastException.class, () -> dialect.removeAttribute(group, "b", Integer.class));
+		assertThrows(N5ClassCastException.class, () -> dialect.removeAttribute(group, "a", int[].class));
+		assertEquals(content, readFile("group", ZATTRS_FILE));
+		assertEquals(Integer.valueOf(1), dialect.removeAttribute(group, "a", Integer.class));
+		assertEquals(json("{\"b\":\"x\"}"), readJsonFile("group", ZATTRS_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++)
+			assertEquals(json("{\"zarr_format\":2,\"b\":\"x\"}"), dialect.getAttributes(group));
+	}
+
+	/**
+	 * A json null is removed. The typed variant returns {@code JsonNull} for
+	 * {@code JsonElement} and {@code JsonNull}, and {@code null} for any other
+	 * type.
+	 */
+	@Test
+	public void testRemoveAttributeJsonNull() throws IOException {
+
+		final Class<?>[] types = {null, Integer.class, String.class, Object.class, JsonElement.class, JsonNull.class};
+		for (final Class<?> type : types) {
+			final String group = type == null ? "untyped" : type.getSimpleName();
+			writeFile(group, ZGROUP_FILE, "{\"zarr_format\":2}");
+			writeFile(group, ZATTRS_FILE, "{\"a\":null,\"b\":1}");
+			dialect.getAttributes(N5DirectoryPath.of(group)); // prime the cache
+			if (type == null)
+				assertTrue(dialect.removeAttribute(N5DirectoryPath.of(group), "a"));
+			else
+				assertEquals(group, type == JsonElement.class || type == JsonNull.class ? JsonNull.INSTANCE : null,
+						dialect.removeAttribute(N5DirectoryPath.of(group), "a", type));
+			assertEquals(group, json("{\"b\":1}"), readJsonFile(group, ZATTRS_FILE));
+		}
+	}
+
+	/**
+	 * Attribute path "/" (or anything that normalizes to it) removes all
+	 * attributes. Without mergeAttributes, that is .zattrs only. The typed
+	 * variant returns the removed attributes.
+	 */
+	@Test
+	public void testRemoveAttributeRoot() throws IOException {
+
+		final String zgroup = "{\"zarr_format\":2}";
+		final String content = "{\"a\":1,\"b\":{\"c\":2}}";
+		try (final ZarrKeyValueWriter writer = writer(false, false)) {
+			final ContainerDialect dialect = writer.getContainerDialect();
+			for (final String attributePath : new String[]{"/", "", "a/.."}) {
+				for (final boolean typed : new boolean[]{false, true}) {
+					final String group = "group" + attributePath.replaceAll("[/.]", "_") + typed;
+					final String message = "\"" + attributePath + "\" typed=" + typed;
+					writeFile(group, ZGROUP_FILE, zgroup);
+					writeFile(group, ZATTRS_FILE, content);
+					dialect.getAttributes(N5DirectoryPath.of(group)); // prime the cache
+					if (typed) {
+						final Map<?, ?> removed = dialect.removeAttribute(N5DirectoryPath.of(group), attributePath, Map.class);
+						assertEquals(message, json(content), new GsonBuilder().create().toJsonTree(removed));
+					} else
+						assertTrue(message, dialect.removeAttribute(N5DirectoryPath.of(group), attributePath));
+					assertEquals(message, "{}", readFile(group, ZATTRS_FILE));
+					assertEquals(message, zgroup, readFile(group, ZGROUP_FILE));
+					// NB: run twice: second iteration may use what the first iteration cached
+					for (int i = 0; i < 2; i++)
+						assertEquals(message, new JsonObject(), dialect.getAttributes(N5DirectoryPath.of(group)));
+				}
+			}
+		}
+	}
+
+	/**
+	 * Removing from a path that is not a group or dataset (including a
+	 * directory with only .zattrs), or has no attributes, removes nothing, and
+	 * creates or changes nothing.
+	 */
+	@Test
+	public void testRemoveAttributeOfNonNode() throws IOException {
+
+		Files.write(root.resolve("afile"), new byte[]{1, 2, 3});
+		Files.createDirectories(root.resolve("plain"));
+		writeFile("orphan", ZATTRS_FILE, "{\"a\":1}");
+		writeFile("noattrs", ZGROUP_FILE, "{\"zarr_format\":2}");
+		try (final ZarrKeyValueWriter writer = writer(false, false)) {
+			final ContainerDialect dialect = writer.getContainerDialect();
+			// NB: run twice: second iteration may use what the first iteration cached
+			for (int i = 0; i < 2; i++) {
+				for (final String path : new String[]{"missing", "missing/deeper", "afile", "afile/deeper", "plain", "orphan", "noattrs"}) {
+					for (final String attributePath : new String[]{"a", "/"}) {
+						assertFalse(path, dialect.removeAttribute(N5DirectoryPath.of(path), attributePath));
+						assertNull(path, dialect.removeAttribute(N5DirectoryPath.of(path), attributePath, Object.class));
+					}
+				}
+			}
+		}
+		assertFalse(Files.exists(root.resolve("missing")));
+		assertEquals(3, Files.size(root.resolve("afile")));
+		assertFalse(Files.exists(root.resolve("plain").resolve(ZATTRS_FILE)));
+		assertEquals("{\"a\":1}", readFile("orphan", ZATTRS_FILE));
+		assertFalse(Files.exists(root.resolve("noattrs").resolve(ZATTRS_FILE)));
+	}
+
+	/**
+	 * Attributes that cannot be read are an IO error.
+	 */
+	@Test
+	public void testRemoveAttributeUnreadable() throws IOException {
+
+		writeFile("zattrsIsDir", ZGROUP_FILE, "{\"zarr_format\":2}");
+		Files.createDirectories(root.resolve("zattrsIsDir").resolve(ZATTRS_FILE));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final String attributePath : new String[]{"a", "/"}) {
+				assertIOError(attributePath, () -> dialect.removeAttribute(N5DirectoryPath.of("zattrsIsDir"), attributePath));
+				assertIOError(attributePath, () -> dialect.removeAttribute(N5DirectoryPath.of("zattrsIsDir"), attributePath, Object.class));
+			}
+		}
+	}
+
+	/**
+	 * Stored .zattrs, .zgroup, or .zarray that cannot be parsed as json
+	 * (including an empty file), or are json but not an object, are a parse
+	 * error, and nothing is written (also not when removing "/").
+	 */
+	@Test
+	public void testRemoveAttributeMalformed() throws IOException {
+
+		final String[] contents = {"{ not json", "", "[1,2]", "42", "null"};
+		final List<String[]> malformed = new ArrayList<>();
+		for (int k = 0; k < contents.length; k++) {
+			writeFile("zattrs" + k, ZGROUP_FILE, "{\"zarr_format\":2}");
+			malformed.add(new String[]{"zattrs" + k, ZATTRS_FILE, contents[k]});
+			writeFile("zgroup" + k, ZATTRS_FILE, "{\"a\":1}");
+			malformed.add(new String[]{"zgroup" + k, ZGROUP_FILE, contents[k]});
+			writeFile("zarray" + k, ZATTRS_FILE, "{\"a\":1}");
+			malformed.add(new String[]{"zarray" + k, ZARRAY_FILE, contents[k]});
+		}
+		for (final String[] c : malformed)
+			writeFile(c[0], c[1], c[2]);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final String[] c : malformed) {
+				for (final String attributePath : new String[]{"a", "/"}) {
+					final String message = c[0] + " " + attributePath;
+					assertThrows(message, N5JsonParseException.class, () -> dialect.removeAttribute(N5DirectoryPath.of(c[0]), attributePath));
+					assertThrows(message, N5JsonParseException.class, () -> dialect.removeAttribute(N5DirectoryPath.of(c[0]), attributePath, Object.class));
+				}
+			}
+		}
+		for (final String[] c : malformed) {
+			assertEquals(c[0], c[2], readFile(c[0], c[1]));
+			if (!c[1].equals(ZATTRS_FILE))
+				assertEquals(c[0], "{\"a\":1}", readFile(c[0], ZATTRS_FILE));
 		}
 	}
 

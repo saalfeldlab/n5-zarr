@@ -232,32 +232,6 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		return store.listDirectories(path);
 	}
 
-	// NB: does not do any attribute mapping
-	@Override
-	public JsonObject getAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
-
-		if (mergeAttributes) {
-			final JsonObject zgroup = readAttributesJsonObject(path, ZGROUP_FILE);
-			final JsonObject zarray = readAttributesJsonObject(path, ZARRAY_FILE);
-			if (zgroup == null && zarray == null) {
-				return null;
-			}
-			final JsonObject zattrs = readAttributesJsonObject(path, ZATTRS_FILE);
-			final JsonObject merged = new JsonObject();
-			for (final JsonObject obj : new JsonObject[] {zgroup, zarray, zattrs})
-				if (obj != null)
-					obj.asMap().forEach(merged::add);
-			return merged;
-		} else {
-			// NB: Lenient. Returns the .zattrs attributes even if path is
-			// neither a group (no .zgroup) nor a dataset (no .zarray).
-			final JsonObject json = readAttributesJsonObject(path, ZATTRS_FILE);
-			if (json == null)
-				return (groupExists(path) || datasetExists(path)) ? new JsonObject() : null;
-			return json;
-		}
-	}
-
 	@Override
 	public <T> void setAttribute(
 			final N5DirectoryPath path,
@@ -335,128 +309,199 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		}
 	}
 
+	// NB: does not do any attribute mapping
+	@Override
+	public JsonObject getAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
+
+		final StoredAttributes stored = new StoredAttributes(path);
+		return stored.isValid() ? stored.attributes() : null;
+	}
+
 	// NB: does not do any attribute mapping (counterpart to getAttributes)
 	@Override
 	public void setAttributes(
 			final N5DirectoryPath path,
 			final Map<String, ?> attributes) throws N5IOException, N5JsonParseException {
 
-		final JsonObject zarray = readAttributesJsonObject(path, ZARRAY_FILE);
-		final JsonObject zgroup = readAttributesJsonObject(path, ZGROUP_FILE);
-		if (zarray == null && zgroup == null)
+		final StoredAttributes stored = new StoredAttributes(path);
+		if (!stored.isValid())
 			throw new N5IOException("Not a group or dataset: " + path);
-		JsonObject zattrs = requireNonNullElseGet(readAttributesJsonObject(path, ZATTRS_FILE), JsonObject::new);
 
 		if (attributes == null || attributes.isEmpty())
 			return;
 
-		if (mergeAttributes) {
-			// merge zarray/zgroup attributes into zattrs
-			if (zarray != null) {
-				zarray.asMap().forEach(zattrs::add);
-			} else {
-				zgroup.asMap().forEach(zattrs::add);
-			}
-		}
-
 		// merge new attributes into zattrs
-		final JsonElement inserted = GsonUtils.insertAttributes(zattrs, attributes, gson);
+		final JsonElement inserted = GsonUtils.insertAttributes(stored.attributes(), attributes, gson);
 		if (!inserted.isJsonObject())
 			throw new IllegalArgumentException(
 					"Attributes must be a JSON object, but setting " + attributes.keySet() + " would replace them with a non-object");
-		zattrs = inserted.getAsJsonObject();
-
-		if (mergeAttributes) {
-			// extract zarray/zgroup attributes from zattrs and write them back
-			if (zarray != null) { // path is an array
-				store.writeAttributesJson(path,
-						ZARRAY_FILE,
-						extract(zattrs, ZArrayAttributes.allKeys),
-						gson);
-			} else { // path is a group
-				store.writeAttributesJson(path,
-						ZGROUP_FILE,
-						extract(zattrs, ZARR_FORMAT_KEY),
-						gson);
-			}
-		}
-
-		// whatever remains goes into .zattrs
-		store.writeAttributesJson(path, ZATTRS_FILE, zattrs, gson);
+		stored.write(inserted.getAsJsonObject());
 	}
 
-	private static JsonObject extract(final JsonObject src, final String... keys) {
-		final JsonObject dest = new JsonObject();
-		for (final String key : keys) {
-			final JsonElement value = src.remove(key);
-			if (value != null) {
-				dest.add(key, value);
-			}
+	/**
+	 * The stored attributes of a group or dataset: .zarray or .zgroup, and
+	 * .zattrs (if any).
+	 */
+	private final class StoredAttributes {
+
+		private final JsonObject zarray;
+		private final JsonObject zgroup;
+		private final JsonObject zattrs;
+		private final N5DirectoryPath path;
+
+		/**
+		 * Reads .zarray, .zgroup, and .zattrs of {@code path}.
+		 *
+		 * @throws N5JsonParseException
+		 * 		if any of the files cannot be parsed, or is not a json object
+		 */
+		StoredAttributes(final N5DirectoryPath path) throws N5IOException, N5JsonParseException {
+
+			zarray = readAttributesJsonObject(path, ZARRAY_FILE);
+			zgroup = (zarray != null)
+					? null // If .zarray exists, there is no need to read .zgroup.
+					: readAttributesJsonObject(path, ZGROUP_FILE);
+			zattrs = (zarray == null && zgroup == null)
+					? new JsonObject() // If neither .zarray nor .zgroup exists, this is not a valid node and there is no need to read .zattrs.
+					: requireNonNullElseGet(readAttributesJsonObject(path, ZATTRS_FILE), JsonObject::new);
+			this.path = path;
 		}
-		return dest;
+
+		boolean isGroup() {
+			return zgroup != null;
+		}
+
+		boolean isDataset() {
+			return zarray != null;
+		}
+
+		/**
+		 * @return {@code true} if this is either a group or a dataset
+		 */
+		boolean isValid() {
+			return zarray != null || zgroup != null;
+		}
+
+		/**
+		 * Returns the attributes as a new object, which is safe to modify.
+		 * If {@code mergeAttributes==true}, the zarray or zgroup are merged in.
+		 * <p>
+		 * If this is neither a group nor a dataset, an empty {@code JsonObject}
+		 * is returned.
+		 */
+		JsonObject attributes() {
+
+			final JsonObject attrs = zattrs.deepCopy();
+			if (mergeAttributes) {
+				if (zarray != null)
+					zarray.asMap().forEach(attrs::add);
+				else if (zgroup != null)
+					zgroup.asMap().forEach(attrs::add);
+			}
+			return attrs;
+		}
+
+		/**
+		 * Writes a modified {@code attributes} back: with mergeAttributes
+		 * the .zarray or .zgroup keys to their file, everything else to .zattrs.
+		 * Only files that changed are written.
+		 * <p>
+		 * With mergeAttributes, the passed {@code attributes} is modified
+		 * (.zarray and .zgroup keys are extracted), so if {@code attributes} is
+		 * needed afterward, pass a {@code deepCopy}!
+		 */
+		void write(final JsonObject attributes) throws N5IOException {
+
+			if (mergeAttributes) {
+				if (isDataset()) {
+					final JsonObject extracted = extract(attributes, ZArrayAttributes.allKeys);
+					if (!extracted.equals(zarray))
+						store.writeAttributesJson(path, ZARRAY_FILE, extracted, gson);
+				} else {
+					final JsonObject extracted = extract(attributes, ZARR_FORMAT_KEY);
+					if (!extracted.equals(zgroup))
+						store.writeAttributesJson(path, ZGROUP_FILE, extracted, gson);
+				}
+			}
+			if (!attributes.equals(zattrs))
+				store.writeAttributesJson(path, ZATTRS_FILE, attributes, gson);
+		}
+
+		private JsonObject extract(final JsonObject src, final String... keys) {
+			final JsonObject dest = new JsonObject();
+			for (final String key : keys) {
+				final JsonElement value = src.remove(key);
+				if (value != null) {
+					dest.add(key, value);
+				}
+			}
+			return dest;
+		}
 	}
 
-	private boolean removeAttribute(
-			final N5DirectoryPath path,
-			final String filename,
-			final String normalizedAttributePath) throws N5IOException {
+	private static boolean isRoot(final String normalizedAttributePath) {
 
-		final JsonElement root = store.readAttributesJson(path, filename, gson);
-		if (root != null) {
-			if (null != GsonUtils.removeAttribute(root, normalizedAttributePath)) {
-				store.writeAttributesJson(path, filename, root, gson);
-				return true;
-			}
-		}
-		return false;
+		return normalizedAttributePath.isEmpty() || normalizedAttributePath.equals("/");
 	}
 
 	@Override
 	public boolean removeAttribute(
 			final N5DirectoryPath path,
-			final String attributePath) throws N5IOException {
+			final String attributePath) throws N5IOException, N5JsonParseException {
+
+		final StoredAttributes stored = new StoredAttributes(path);
+		final JsonObject view = stored.attributes();
+		if (view.isEmpty())
+			return false;
 
 		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
-		return removeAttribute(path, ZATTRS_FILE, normalizedAttributePath) ||
-				removeAttribute(path, ZARRAY_FILE, normalizedAttributePath) ||
-				removeAttribute(path, ZGROUP_FILE, normalizedAttributePath);
-	}
-
-	private <T> T removeAttribute(
-			final N5DirectoryPath path,
-			final String filename,
-			final String normalizedAttributePath,
-			final Class<T> clazz) throws N5IOException, N5ClassCastException {
-
-		final JsonElement root = store.readAttributesJson(path, filename, gson);
-		if (root == null)
-			return null;
-
-		final T obj;
-		try {
-			obj = GsonUtils.removeAttribute(root, normalizedAttributePath, clazz, gson);
-		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
-			throw new N5ClassCastException(e);
+		if (isRoot(normalizedAttributePath)) {
+			stored.write(new JsonObject());
+			return true;
 		}
-
-		if (obj != null)
-			store.writeAttributesJson(path, filename, root, gson);
-
-		return obj;
+		if (GsonUtils.removeAttribute(view, normalizedAttributePath) != null) {
+			stored.write(view);
+			return true;
+		}
+		return false;
 	}
 
 	@Override
 	public <T> T removeAttribute(
 			final N5DirectoryPath path,
 			final String attributePath,
-			final Class<T> clazz) throws N5IOException, N5ClassCastException {
+			final Class<T> clazz) throws N5IOException, N5JsonParseException, N5ClassCastException {
+
+		final StoredAttributes stored = new StoredAttributes(path);
+		final JsonObject view = stored.attributes();
+		if (view.isEmpty())
+			return null;
 
 		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
-		T obj = removeAttribute(path, ZATTRS_FILE, normalizedAttributePath, clazz);
-		if (obj == null)
-			obj = removeAttribute(path, ZARRAY_FILE, normalizedAttributePath, clazz);
-		if (obj == null)
-			obj = removeAttribute(path, ZGROUP_FILE, normalizedAttributePath, clazz);
+
+		final JsonElement element = GsonUtils.getAttribute(view, normalizedAttributePath);
+		if (element == null)
+			return null;
+
+		final T obj;
+		if (element.isJsonNull()) {
+			// NB: A json null is a valid value of any T. Remove it, and return
+			// it as JsonNull if T is JsonElement or JsonNull, otherwise null.
+			obj = (clazz == JsonElement.class || clazz == JsonNull.class) ? clazz.cast(JsonNull.INSTANCE) : null;
+		} else {
+			try {
+				obj = parseAttributeElement(element, gson, clazz);
+			} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+				throw new N5ClassCastException(e);
+			}
+		}
+
+		if (isRoot(normalizedAttributePath)) {
+			stored.write(new JsonObject());
+		} else {
+			GsonUtils.removeAttribute(view, normalizedAttributePath);
+			stored.write(view);
+		}
 		return obj;
 	}
 

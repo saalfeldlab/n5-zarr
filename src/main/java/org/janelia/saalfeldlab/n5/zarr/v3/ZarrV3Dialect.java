@@ -3,6 +3,7 @@ package org.janelia.saalfeldlab.n5.zarr.v3;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonIOException;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
@@ -11,7 +12,6 @@ import java.util.Collections;
 import java.util.Map;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
 import org.janelia.saalfeldlab.n5.GsonUtils;
-import org.janelia.saalfeldlab.n5.N5Exception;
 import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
@@ -351,28 +351,33 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		return GsonUtils.insertAttribute(root, N5URI.normalizeAttributePath(key), attribute, gson);
 	}
 
+	private static boolean isRoot(final String normalizedAttributePath) {
+
+		return normalizedAttributePath.isEmpty() || normalizedAttributePath.equals("/");
+	}
+
 	@Override
 	public boolean removeAttribute(
 			final N5DirectoryPath path,
-			final String attributePath) throws N5IOException {
+			final String attributePath) throws N5IOException, N5JsonParseException {
 
-		final JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
+		final JsonObject root = getRawAttributes(path);
 		if (root == null)
 			return false;
-
-		final JsonObject rootObj = root.getAsJsonObject();
-		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if (attrRoot == null)
+		final JsonObject attributes = attributesOf(path, root);
+		if (attributes.isEmpty())
 			return false;
 
-		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
-		if (null != GsonUtils.removeAttribute(attrRoot, normalizeAttributePath)) {
-			if (attrRoot.isJsonObject() && attrRoot.getAsJsonObject().isEmpty())
-				rootObj.remove(ATTRIBUTES_KEY);
-			store.writeAttributesJson(path, ZARR_KEY, root, gson);
+		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
+		if (isRoot(normalizedAttributePath)) {
+			root.remove(ATTRIBUTES_KEY);
+			writeZarrJson(path, root);
 			return true;
 		}
-
+		if (GsonUtils.removeAttribute(attributes, normalizedAttributePath) != null) {
+			writeZarrJson(path, root);
+			return true;
+		}
 		return false;
 	}
 
@@ -380,31 +385,40 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	public <T> T removeAttribute(
 			final N5DirectoryPath path,
 			final String attributePath,
-			final Class<T> clazz) throws N5Exception {
+			final Class<T> clazz) throws N5IOException, N5JsonParseException, N5ClassCastException {
 
-		final JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (root == null || !root.isJsonObject())
+		final JsonObject root = getRawAttributes(path);
+		if (root == null)
+			return null;
+		final JsonObject attributes = attributesOf(path, root);
+		if (attributes.isEmpty())
 			return null;
 
-		final JsonObject rootObj = root.getAsJsonObject();
-		JsonElement attrRoot = rootObj.get(ATTRIBUTES_KEY);
-		if (attrRoot == null)
+		final String normalizedAttributePath = N5URI.normalizeAttributePath(attributePath);
+
+		final JsonElement element = GsonUtils.getAttribute(attributes, normalizedAttributePath);
+		if (element == null)
 			return null;
 
-		final String normalizeAttributePath = N5URI.normalizeAttributePath(attributePath);
 		final T obj;
-		try {
-			obj = GsonUtils.removeAttribute(attrRoot, normalizeAttributePath, clazz, gson);
-		} catch (JsonSyntaxException | NumberFormatException | ClassCastException e) {
-			throw new N5ClassCastException(e);
+		if (element.isJsonNull()) {
+			// NB: A json null is a valid value of any T. Remove it, and return
+			// it as JsonNull if T is JsonElement or JsonNull, otherwise null.
+			obj = (clazz == JsonElement.class || clazz == JsonNull.class) ? clazz.cast(JsonNull.INSTANCE) : null;
+		} else {
+			try {
+				obj = GsonUtils.parseAttributeElement(element, gson, clazz);
+			} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+				throw new N5ClassCastException(e);
+			}
 		}
 
-		if (obj != null) {
-			if (attrRoot.isJsonObject() && attrRoot.getAsJsonObject().isEmpty())
-				rootObj.remove(ATTRIBUTES_KEY);
-			store.writeAttributesJson(path, ZARR_KEY, root, gson);
+		if (isRoot(normalizedAttributePath)) {
+			root.remove(ATTRIBUTES_KEY);
+		} else {
+			GsonUtils.removeAttribute(attributes, normalizedAttributePath);
 		}
-
+		writeZarrJson(path, root);
 		return obj;
 	}
 
