@@ -304,7 +304,22 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
 			root = insertAttribute(root, attribute.getKey(), attribute.getValue());
+		if (!root.isJsonObject())
+			throw new IllegalArgumentException(
+					"zarr.json must be a JSON object, but setting " + attributes.keySet() + " would replace it with a non-object");
 
+		writeZarrJson(path, root.getAsJsonObject());
+	}
+
+	/**
+	 * Writes {@code root} as the zarr.json at {@code path}. Empty "attributes"
+	 * are removed from {@code root}.
+	 */
+	private void writeZarrJson(final N5DirectoryPath path, final JsonObject root) throws N5IOException {
+
+		final JsonElement attributes = root.get(ATTRIBUTES_KEY);
+		if (attributes != null && attributes.isJsonObject() && attributes.getAsJsonObject().isEmpty())
+			root.remove(ATTRIBUTES_KEY);
 		store.writeAttributesJson(path, ZARR_KEY, root, gson);
 	}
 
@@ -325,7 +340,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 					"Attributes must be a JSON object, but setting " + attributes.keySet() + " would replace them with a non-object");
 		root.add(ATTRIBUTES_KEY, inserted);
 
-		store.writeAttributesJson(path, ZARR_KEY, root, gson);
+		writeZarrJson(path, root);
 	}
 
 	private <T> JsonElement insertAttribute(
@@ -433,7 +448,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		} else {
 			json.getAsJsonObject().asMap().forEach(root::add);
 		}
-		store.writeAttributesJson(path, ZARR_KEY, root, gson);
+		writeZarrJson(path, root);
 	}
 
 	@Override
@@ -485,7 +500,7 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		if (path.parent() != null)
 			createGroup(path.parent());
 
-		store.writeAttributesJson(path, ZARR_KEY, groupAttr.deepCopy(), gson);
+		writeZarrJson(path, groupAttr.deepCopy());
 	}
 
 	@Override
