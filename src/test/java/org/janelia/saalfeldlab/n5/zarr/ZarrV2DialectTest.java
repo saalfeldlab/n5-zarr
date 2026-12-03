@@ -39,6 +39,7 @@ import org.janelia.saalfeldlab.n5.N5Exception.N5IOException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
+import org.janelia.saalfeldlab.n5.N5Reader;
 import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes;
 import org.junit.After;
@@ -282,6 +283,53 @@ public class ZarrV2DialectTest {
 	private JsonObject readJsonFile(final String group, final String filename) throws IOException {
 
 		return json(readFile(group, filename));
+	}
+
+	/**
+	 * The version ("zarr_format" of the root .zgroup, or .zarray if the root
+	 * is an array) is read independently of mergeAttributes, which decides
+	 * whether it is part of getAttributes. So opening a writer does not write
+	 * "zarr_format" into the root .zattrs, and an incompatible version is
+	 * detected. setVersion writes "zarr_format" to the root .zgroup.
+	 */
+	@Test
+	public void testVersion() throws IOException {
+
+		final Path arrayRoot = tmp.newFolder("arrayRoot").toPath();
+		Files.write(arrayRoot.resolve(ZARRAY_FILE), zarray().getBytes(StandardCharsets.UTF_8));
+		final Path incompatible = tmp.newFolder("incompatible").toPath();
+		Files.write(incompatible.resolve(ZGROUP_FILE), "{\"zarr_format\":3}".getBytes(StandardCharsets.UTF_8));
+		for (final boolean merge : new boolean[]{false, true}) {
+			try (final ZarrKeyValueWriter writer = writer(merge, false)) {
+				assertEquals(ZarrVersion.ZARR_2_VERSION, writer.getVersion());
+			}
+			assertFalse(Files.exists(root.resolve(ZATTRS_FILE)));
+			try (final ZarrKeyValueReader reader = new ZarrKeyValueReader(new FileSystemKeyValueRoot(arrayRoot.toString()), new GsonBuilder(), false, merge, cacheMeta)) {
+				assertEquals(ZarrVersion.ZARR_2_VERSION, reader.getVersion());
+			}
+			assertThrows(N5IOException.class, () -> new ZarrKeyValueReader(new FileSystemKeyValueRoot(incompatible.toString()), new GsonBuilder(), false, merge, cacheMeta));
+
+			// NB: without caching, because the root .zgroup is changed on disk
+			try (final ZarrKeyValueWriter writer = new ZarrKeyValueWriter(
+					new FileSystemKeyValueRoot(root.toString()), new GsonBuilder(), false, merge, ".", false)) {
+
+				// ZarrV2Dialect.setVersion writes "zarr_format" to the root
+				// .zgroup, and keeps its other keys
+				writeFile("", ZGROUP_FILE, "{\"x\":1}");
+				((ZarrV2Dialect)writer.getContainerDialect()).setVersion();
+				assertEquals(json("{\"x\":1,\"zarr_format\":2}"), readJsonFile("", ZGROUP_FILE));
+				assertEquals(ZarrVersion.ZARR_2_VERSION, writer.getVersion());
+
+				// without a version (no root .zgroup), the writer's setVersion
+				// creates the root .zgroup
+				Files.delete(root.resolve(ZGROUP_FILE));
+				assertEquals(N5Reader.NO_VERSION, writer.getVersion());
+				writer.setVersion();
+				assertEquals(json("{\"zarr_format\":2}"), readJsonFile("", ZGROUP_FILE));
+				assertEquals(ZarrVersion.ZARR_2_VERSION, writer.getVersion());
+			}
+			assertFalse(Files.exists(root.resolve(ZATTRS_FILE)));
+		}
 	}
 
 	/**

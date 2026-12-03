@@ -1,7 +1,6 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
 import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
-import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -38,7 +37,7 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 
 	protected final KeyValueRoot keyValueRoot;
 	protected final HierarchyStore hierarchyStore;
-	protected final ContainerDialect containerDialect;
+	protected final ZarrV2Dialect containerDialect;
 	protected final boolean cacheMeta;
 
 	protected final Map<DatasetAttributes, ZarrDatasetAttributes> datasetAttributesMap = new ConcurrentHashMap<>();
@@ -225,9 +224,7 @@ public class ZarrKeyValueReader implements CachedGsonKeyValueN5Reader {
 	@Override
 	public Version getVersion() throws N5Exception {
 
-		final N5DirectoryPath root = N5DirectoryPath.of("");
-		final Integer v = containerDialect.getAttribute(root, ZARR_FORMAT_KEY, Integer.class);
-		return v == null ? NO_VERSION : new ZarrVersion(v);
+		return containerDialect.getVersion();
 	}
 
 	/**

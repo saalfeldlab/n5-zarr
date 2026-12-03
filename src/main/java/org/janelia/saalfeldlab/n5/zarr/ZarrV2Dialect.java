@@ -25,6 +25,7 @@ import org.janelia.saalfeldlab.n5.N5Exception.N5JsonParseException;
 import org.janelia.saalfeldlab.n5.N5Exception.N5NoSuchKeyException;
 import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.ContainerDialect;
+import org.janelia.saalfeldlab.n5.N5Reader.Version;
 import org.janelia.saalfeldlab.n5.N5URI;
 import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.HierarchyStore;
@@ -32,6 +33,7 @@ import org.janelia.saalfeldlab.n5.serialization.JsonArrayUtils;
 
 import static java.util.Objects.requireNonNullElseGet;
 import static org.janelia.saalfeldlab.n5.GsonUtils.parseAttributeElement;
+import static org.janelia.saalfeldlab.n5.N5Reader.NO_VERSION;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZARRAY_FILE;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZATTRS_FILE;
 import static org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueReader.ZGROUP_FILE;
@@ -526,5 +528,66 @@ public final class ZarrV2Dialect implements ContainerDialect {
 
 		// an IOException should have occurred if anything had failed midway
 		return true;
+	}
+
+	/**
+	 * Returns the version of the container, that is, "zarr_format" of the
+	 * root .zgroup (or .zarray, if the root is an array).
+	 * <p>
+	 * NB: This reads .zgroup and .zarray directly. (Without mergeAttributes,
+	 * "zarr_format" is not part of the attributes as returned by
+	 * getAttribute(s).)
+	 *
+	 * @return the version, or {@code NO_VERSION} if there is none
+	 *
+	 * @throws N5IOException
+	 * 		if .zgroup or .zarray cannot be read
+	 * @throws N5JsonParseException
+	 * 		if .zgroup or .zarray cannot be parsed, or is not a json object
+	 */
+	public Version getVersion() throws N5IOException, N5JsonParseException {
+
+		final N5DirectoryPath root = N5DirectoryPath.of("");
+		for (final String filename : new String[]{ZGROUP_FILE, ZARRAY_FILE}) {
+			final JsonObject json = readAttributesJsonObject(root, filename);
+			if (json != null) {
+				final JsonElement format = json.get(ZARR_FORMAT_KEY);
+				if (format != null && format.isJsonPrimitive()) {
+					try {
+						return new ZarrVersion(format.getAsInt());
+					} catch (final NumberFormatException ignored) {
+					}
+				}
+				throw new N5JsonParseException("Invalid zarr_format in " + filename + ": " + format);
+			}
+		}
+		return NO_VERSION;
+	}
+
+	/**
+	 * Sets the version of the container, that is, "zarr_format" of the root
+	 * .zarray (if the root is an array) or .zgroup. Other existing keys are
+	 * kept.
+	 * <p>
+	 * NB: This writes .zarray or .zgroup directly. Without mergeAttributes,
+	 * setAttribute would write "zarr_format" to .zattrs.
+	 *
+	 * @throws N5IOException
+	 * 		if .zgroup or .zarray cannot be read or written
+	 * @throws N5JsonParseException
+	 * 		if .zgroup or .zarray cannot be parsed, or is not a json object
+	 */
+	public void setVersion() throws N5IOException, N5JsonParseException {
+
+		final N5DirectoryPath root = N5DirectoryPath.of("");
+		final JsonObject zarray = readAttributesJsonObject(root, ZARRAY_FILE);
+		if (zarray != null) {
+			zarray.addProperty(ZARR_FORMAT_KEY, ZARR_2_VERSION.getMajor());
+			store.writeAttributesJson(root, ZARRAY_FILE, zarray, gson);
+		} else {
+			final JsonObject zgroup = requireNonNullElseGet(readAttributesJsonObject(root, ZGROUP_FILE), JsonObject::new);
+			zgroup.addProperty(ZARR_FORMAT_KEY, ZARR_2_VERSION.getMajor());
+			store.writeAttributesJson(root, ZGROUP_FILE, zgroup, gson);
+		}
 	}
 }

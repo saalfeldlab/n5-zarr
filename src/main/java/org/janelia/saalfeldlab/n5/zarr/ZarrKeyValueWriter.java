@@ -1,7 +1,6 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
 import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
-import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -85,7 +84,7 @@ public class ZarrKeyValueWriter extends ZarrKeyValueReader implements CachedGson
 	public void setVersion() throws N5Exception {
 
 		if (!ZARR_2_VERSION.equals(getVersion()))
-			setAttribute("/", ZARR_FORMAT_KEY, ZARR_2_VERSION.getMajor());;
+			containerDialect.setVersion();
 	}
 
 	public static byte[] padCrop(
