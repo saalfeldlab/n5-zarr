@@ -35,10 +35,29 @@ import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
  * <li>The "node_type" attribute declares whether a directory is a group or a dataset.</li>
  * <li>User-defined attributes are nested under the "attributes/" path in "zarr.json"</li>
  * </ul>
- * TODO: explain attribute handling
- * {@link #getAttributes} and {@link #setAttributes}
- * Group/array attributes are not visible as "user attributes" (nested
- * under the "attributes/" path in "zarr.json") for
+ * The attributes in "zarr.json" can be accessed in two ways:
+ * <p>
+ * <b>User attributes.</b> The {@code ContainerDialect} methods
+ * {@link #getAttribute}, {@link #getAttributes}, {@link #setAttributes}, and
+ * {@link #removeAttribute} work on the "attributes" member of "zarr.json"
+ * only. Attribute paths are relative to that member, so {@code
+ * getAttribute(path, "a/b", ...)} reads "attributes/a/b" from "zarr.json", and
+ * attribute path "/" means all user attributes.
+ * <p>
+ * The group and array metadata ("zarr_format", "node_type", "shape", "codecs",
+ * etc.) cannot be read or modified this way. It is written by {@link
+ * #createGroup}, {@link #createDataset} and {@link #setDatasetAttributes}, and
+ * read by {@link #getDatasetAttributes}.
+ * <p>
+ * <b>Raw access.</b> {@link #getRawAttributes}, {@link #getRawAttribute},
+ * {@link #setRawAttribute} and {@link #setRawAttributes} work on the whole
+ * "zarr.json". Attribute paths are relative to its root, so user attributes are
+ * at "attributes/...". Values are not processed in any way. In particular,
+ * dimensions etc. are in Zarr (C-order) and are not reordered to the n5/imglib2
+ * convention (F-order). Raw writes are not validated, so they can make
+ * "zarr.json" an invalid group or array. These methods are meant for
+ * Zarr-specific keys that the other methods don't cover (e.g., "zarr_format"
+ * for {@code getVersion}/{@code setVersion}).
  */
 public final class ZarrV3Dialect implements ContainerDialect {
 
@@ -256,19 +275,41 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	}
 
 	/**
-	 * TODO
+	 * Sets the attribute at raw {@code attributePath} of "zarr.json" in the
+	 * given {@code path}. Equivalent to {@link #setRawAttributes} with a
+	 * single-entry map.
+	 * <p>
+	 * The {@code attributePath} refers to the raw attributes tree, not
+	 * processed in any way. In particular
+	 * <ul>
+	 * <li>User attributes are nested under the "attributes/" path.</li>
+	 * <li>Dataset dimensions etc. are not re-ordered to conform to
+	 * imglib2/n5 convention (F-Order).</li>
+	 * </ul>
 	 *
 	 * @param path
+	 * 		group or dataset path
 	 * @param attributePath
+	 * 		attribute path, relative to the root of "zarr.json"
 	 * @param attribute
+	 * 		the attribute value
 	 * @param <T>
+	 * 		the attribute type
 	 *
 	 * @throws N5IOException
+	 * 		if path is not a group or dataset, or "zarr.json" cannot be read or written
+	 * @throws N5JsonParseException
+	 * 		if "zarr.json" is empty, or cannot be parsed as json, or is json
+	 * 		but not an object
+	 * @throws IllegalArgumentException
+	 * 		if this would make the attributes something other than a json
+	 * 		object (e.g., {@code attributePath} "/" with a value that does not
+	 * 		serialize to a json object, or "[0]"). Nothing is written.
 	 */
 	public <T> void setRawAttribute(
 			final N5DirectoryPath path,
 			final String attributePath,
-			final T attribute) throws N5IOException {
+			final T attribute) throws N5IOException, N5JsonParseException {
 
 		setRawAttributes(path, Collections.singletonMap(attributePath, attribute));
 	}
@@ -283,31 +324,61 @@ public final class ZarrV3Dialect implements ContainerDialect {
 	}
 
 	/**
-	 * TODO
+	 * Sets a map of attributes. The passed attributes are inserted into the raw
+	 * attribute tree of "zarr.json" in the given {@code path}. New attributes,
+	 * including their parent objects, will be added, existing attributes whose
+	 * paths are not included will remain unchanged, those whose paths are
+	 * included will be overridden.
+	 * <p>
+	 * Attribute paths refer to the raw attributes tree, not processed in any
+	 * way. In particular
+	 * <ul>
+	 * <li>User attributes are nested under the "attributes/" path.</li>
+	 * <li>Dataset dimensions etc. are not re-ordered to conform to
+	 * imglib2/n5 convention (F-Order).</li>
+	 * </ul>
+	 * Attribute path "/" replaces all attributes. Its value must serialize to a
+	 * json object, e.g., a {@code JsonObject}, a {@code Map}, or a plain Java
+	 * object with fields.
+	 * <p>
+	 * Entries are applied in the map's iteration order, so for overlapping
+	 * paths (e.g., "a" and "a/b") the result depends on that order.
+	 * <p>
+	 * A {@code null} or empty map changes nothing (but {@code path} must still
+	 * be a group or dataset).
 	 *
 	 * @param path
+	 * 		group or dataset path
 	 * @param attributes
+	 * 		the attribute map of attribute paths and values
 	 *
 	 * @throws N5IOException
+	 * 		if path is not a group or dataset, or "zarr.json" cannot be read or written
+	 * @throws N5JsonParseException
+	 * 		if "zarr.json" is empty, or cannot be parsed as json, or is json
+	 * 		but not an object
+	 * @throws IllegalArgumentException
+	 * 		if this would make the attributes something other than a json
+	 * 		object (e.g., attribute path "/" with a value that does not
+	 * 		serialize to a json object, or "[0]"). Nothing is written.
 	 */
 	public void setRawAttributes(
 			final N5DirectoryPath path,
-			final Map<String, ?> attributes) throws N5IOException {
+			final Map<String, ?> attributes) throws N5IOException, N5JsonParseException {
 
-		JsonElement root = store.readAttributesJson(path, ZARR_KEY, gson);
-		if (root == null || !root.isJsonObject())
-			throw new N5IOException(String.format("Directory does not exist: %s", path));
+		final JsonObject root = getRawAttributes(path);
+		if (root == null)
+			throw new N5IOException("Not a group or dataset: " + path);
 
 		if (attributes == null || attributes.isEmpty())
 			return;
 
-		for (final Map.Entry<String, ?> attribute : attributes.entrySet())
-			root = insertAttribute(root, attribute.getKey(), attribute.getValue());
-		if (!root.isJsonObject())
+		final JsonElement inserted = GsonUtils.insertAttributes(root, attributes, gson);
+		if (!inserted.isJsonObject())
 			throw new IllegalArgumentException(
 					"zarr.json must be a JSON object, but setting " + attributes.keySet() + " would replace it with a non-object");
 
-		writeZarrJson(path, root.getAsJsonObject());
+		writeZarrJson(path, inserted.getAsJsonObject());
 	}
 
 	/**
@@ -340,14 +411,6 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		root.add(ATTRIBUTES_KEY, inserted);
 
 		writeZarrJson(path, root);
-	}
-
-	private <T> JsonElement insertAttribute(
-			JsonElement root,
-			final String key,
-			final T attribute) {
-
-		return GsonUtils.insertAttribute(root, N5URI.normalizeAttributePath(key), attribute, gson);
 	}
 
 	private static boolean isRoot(final String normalizedAttributePath) {
