@@ -3,7 +3,6 @@ package org.janelia.saalfeldlab.n5.zarr.v3;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonIOException;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
@@ -400,17 +399,12 @@ public final class ZarrV3Dialect implements ContainerDialect {
 		if (element == null)
 			return null;
 
+		// NB: A json null is a valid value of any T, see GsonUtils.parseAttributeElement.
 		final T obj;
-		if (element.isJsonNull()) {
-			// NB: A json null is a valid value of any T. Remove it, and return
-			// it as JsonNull if T is JsonElement or JsonNull, otherwise null.
-			obj = (clazz == JsonElement.class || clazz == JsonNull.class) ? clazz.cast(JsonNull.INSTANCE) : null;
-		} else {
-			try {
-				obj = GsonUtils.parseAttributeElement(element, gson, clazz);
-			} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
-				throw new N5ClassCastException(e);
-			}
+		try {
+			obj = GsonUtils.parseAttributeElement(element, gson, clazz);
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+			throw new N5ClassCastException(e);
 		}
 
 		if (isRoot(normalizedAttributePath)) {

@@ -483,17 +483,12 @@ public final class ZarrV2Dialect implements ContainerDialect {
 		if (element == null)
 			return null;
 
+		// NB: A json null is a valid value of any T, see GsonUtils.parseAttributeElement.
 		final T obj;
-		if (element.isJsonNull()) {
-			// NB: A json null is a valid value of any T. Remove it, and return
-			// it as JsonNull if T is JsonElement or JsonNull, otherwise null.
-			obj = (clazz == JsonElement.class || clazz == JsonNull.class) ? clazz.cast(JsonNull.INSTANCE) : null;
-		} else {
-			try {
-				obj = parseAttributeElement(element, gson, clazz);
-			} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
-				throw new N5ClassCastException(e);
-			}
+		try {
+			obj = parseAttributeElement(element, gson, clazz);
+		} catch (JsonIOException | JsonSyntaxException | NumberFormatException | ClassCastException e) {
+			throw new N5ClassCastException(e);
 		}
 
 		if (isRoot(normalizedAttributePath)) {

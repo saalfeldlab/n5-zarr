@@ -202,7 +202,7 @@ public class ZarrV2DialectTest extends AbstractContainerDialectTest {
 	/**
 	 * {@code "filters": null} (Zarr v2 for "no filters") is read as an empty
 	 * list, but only for types that accept a {@code List}. For other types, it
-	 * is an ordinary json null. This applies to the attributes as returned by
+	 * is an ordinary json null, read as {@code null}. This applies to the attributes as returned by
 	 * getAttributes, whether "filters" comes from .zarray (merged) or .zattrs
 	 * (not merged; when merged, .zarray "filters" would take precedence).
 	 */
@@ -234,7 +234,7 @@ public class ZarrV2DialectTest extends AbstractContainerDialectTest {
 		for (final Type type : listTypes)
 			assertEquals(p + ": " + type.getTypeName(), Collections.emptyList(), dialect.getAttribute(path, "filters", type));
 		for (final Type type : new Type[]{Integer.class, String.class, ArrayList.class, Filter[].class})
-			assertThrows(p + ": " + type.getTypeName(), N5ClassCastException.class, () -> dialect.getAttribute(path, "filters", type));
+			assertNull(p + ": " + type.getTypeName(), dialect.getAttribute(path, "filters", type));
 	}
 
 	/**
