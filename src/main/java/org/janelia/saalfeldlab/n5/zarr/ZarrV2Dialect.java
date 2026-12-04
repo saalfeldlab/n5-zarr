@@ -522,7 +522,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	@Override
 	public void setDatasetAttributes(
 			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException, IllegalArgumentException {
 
 		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
 		if (!datasetExists(path))
@@ -535,7 +535,7 @@ public final class ZarrV2Dialect implements ContainerDialect {
 	@Override
 	public void createDataset(
 			final N5DirectoryPath path,
-			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
+			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException, IllegalArgumentException {
 
 		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
 
