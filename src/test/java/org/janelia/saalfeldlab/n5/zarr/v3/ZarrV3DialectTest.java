@@ -33,6 +33,8 @@ import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.zarr.DType;
 import org.janelia.saalfeldlab.n5.zarr.ZarrDatasetAttributes;
 import org.junit.Test;
+import java.util.Map;
+import org.janelia.saalfeldlab.n5.zarr.ZarrVersion;
 
 /**
  * Tests the {@link ContainerDialect} contract for {@link ZarrV3Dialect} on the
@@ -238,6 +240,75 @@ public class ZarrV3DialectTest extends AbstractContainerDialectTest {
 
 		assertTrue(dialect.removeAttribute(N5DirectoryPath.of("group"), "/"));
 		assertEquals(json(GROUP), readJson("group"));
+	}
+
+	/**
+	 * A dataset cannot have children, so a group without children becomes a
+	 * dataset, keeping its attributes. Creating a dataset at a group with
+	 * children (also plain directories) is an IO error, and nothing is
+	 * written.
+	 */
+	@Test
+	public void testCreateDatasetOfGroup() throws IOException {
+
+		writeGroup("group", "{\"a\":1}");
+		writeGroup("parent", null);
+		writeGroup("parent/child", null);
+		writeGroup("plainParent", null);
+		Files.createDirectories(root.resolve("plainParent").resolve("plain"));
+		final String[] paths = {"group", "parent", "plainParent"};
+		// NB: with caching, the old state may be cached
+		for (final String path : paths) {
+			dialect.groupExists(N5DirectoryPath.of(path));
+			dialect.getAttributes(N5DirectoryPath.of(path));
+		}
+		final DatasetAttributes attributes = n5.getConvertedDatasetAttributes(
+				new DatasetAttributes(new long[]{30, 40}, new int[]{3, 4}, DataType.INT16));
+
+		final Map<String, String> before = snapshot();
+		for (final String path : new String[]{"parent", "plainParent"})
+			assertIOError(path, () -> dialect.createDataset(N5DirectoryPath.of(path), attributes));
+		assertEquals(before, snapshot());
+
+		dialect.createDataset(N5DirectoryPath.of("group"), attributes);
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final ContainerDialect d : new ContainerDialect[]{dialect, uncached()}) {
+				final N5DirectoryPath group = N5DirectoryPath.of("group");
+				assertTrue(d.datasetExists(group));
+				assertFalse(d.groupExists(group));
+				assertArrayEquals(new long[]{30, 40}, d.getDatasetAttributes(group).getDimensions());
+				assertEquals((Integer)1, d.getAttribute(group, "a", Integer.class));
+				for (final String path : new String[]{"parent", "plainParent"}) {
+					assertTrue(path, d.groupExists(N5DirectoryPath.of(path)));
+					assertFalse(path, d.datasetExists(N5DirectoryPath.of(path)));
+				}
+			}
+		}
+	}
+
+	/**
+	 * The root group, which the writer creates with the container, has no
+	 * children, so it becomes a dataset. The version can still be read.
+	 */
+	@Test
+	public void testCreateDatasetAtRoot() throws IOException {
+
+		final N5DirectoryPath rootPath = N5DirectoryPath.of("");
+		// NB: with caching, the old state may be cached
+		assertTrue(dialect.groupExists(rootPath));
+		dialect.createDataset(rootPath, n5.getConvertedDatasetAttributes(
+				new DatasetAttributes(new long[]{30, 40}, new int[]{3, 4}, DataType.INT16)));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			for (final ContainerDialect d : new ContainerDialect[]{dialect, uncached()}) {
+				assertTrue(d.datasetExists(rootPath));
+				assertFalse(d.groupExists(rootPath));
+				assertArrayEquals(new long[]{30, 40}, d.getDatasetAttributes(rootPath).getDimensions());
+			}
+		}
+		assertEquals(ZarrVersion.ZARR_3_VERSION, n5.getVersion());
+		assertEquals(ZarrVersion.ZARR_3_VERSION, createWriter(root, false).getVersion());
 	}
 
 	/**

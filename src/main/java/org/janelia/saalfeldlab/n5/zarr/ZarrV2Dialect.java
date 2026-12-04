@@ -538,11 +538,22 @@ public final class ZarrV2Dialect implements ContainerDialect {
 			final DatasetAttributes attributes) throws N5IOException, N5JsonParseException {
 
 		final ZArrayAttributes zarray = zarrDatasetAttributes(attributes).getZArrayAttributes();
+
+		// NB: A dataset cannot have children, so only a group without children can become a dataset.
+		final boolean isGroup = groupExists(path);
+		if (isGroup && store.listDirectories(path).length > 0)
+			throw new N5IOException("Can't make a dataset on a group with children: " + path);
+
 		if (path.parent() != null)
 			createGroup(path.parent());
 
 		final JsonElement json = gson.toJsonTree(zarray);
 		store.writeAttributesJson(path, ZARRAY_FILE, json, gson);
+
+		// NB: Remove .zgroup after writing .zarray. If this fails, path is both a
+		// group and a dataset, rather than neither.
+		if (isGroup)
+			store.removeAttributesJson(path, ZGROUP_FILE);
 	}
 
 	@Override

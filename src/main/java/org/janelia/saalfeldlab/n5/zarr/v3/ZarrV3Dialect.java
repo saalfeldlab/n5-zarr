@@ -484,6 +484,10 @@ public final class ZarrV3Dialect implements ContainerDialect {
 
 		final ZarrV3DatasetAttributes zarrAttributes = zarrV3DatasetAttributes(attributes);
 
+		// NB: A dataset cannot have children, so only a group without children can become a dataset.
+		if (groupExists(path) && store.listDirectories(path).length > 0)
+			throw new N5IOException("Can't make a dataset on a group with children: " + path);
+
 		// NB: Create explicit parent groups, as ZarrV2Dialect.createDataset does. The v3 spec
 		// requires this: "Creating an array at path P implies the existence of groups at all
 		// ancestor paths of P", and every group must have its own zarr.json. Implicit groups --
