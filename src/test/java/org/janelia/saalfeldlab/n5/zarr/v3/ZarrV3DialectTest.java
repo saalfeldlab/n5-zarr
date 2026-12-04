@@ -903,4 +903,24 @@ public class ZarrV3DialectTest {
 			for (final String[] c : malformed)
 				assertThrows(c[0], N5JsonParseException.class, () -> dialect.listAttributes(N5DirectoryPath.of(c[0])));
 	}
+
+	/**
+	 * remove does not depend on the dialect: a directory that is not a group
+	 * or dataset (no zarr.json) is removed too, with everything underneath it.
+	 */
+	@Test
+	public void testRemovePlainDirectory() throws IOException {
+
+		writeFile("plain/g", ZARR_KEY, GROUP);
+		Files.write(root.resolve("plain/other.txt"), new byte[]{1, 2, 3});
+		// NB: with caching, the hierarchy may be cached
+		assertFalse(dialect.groupExists(N5DirectoryPath.of("plain")));
+		assertTrue(dialect.groupExists(N5DirectoryPath.of("plain/g")));
+		// NB: run twice: second iteration may use what the first iteration cached
+		for (int i = 0; i < 2; i++) {
+			assertTrue(dialect.remove(N5DirectoryPath.of("plain")));
+			assertFalse(Files.exists(root.resolve("plain")));
+			assertFalse(dialect.groupExists(N5DirectoryPath.of("plain/g")));
+		}
+	}
 }
