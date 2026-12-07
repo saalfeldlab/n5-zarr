@@ -1,9 +1,8 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
-import org.janelia.saalfeldlab.n5.FileSystemKeyValueAccess;
-import org.janelia.saalfeldlab.n5.N5Exception;
-
 import com.google.gson.GsonBuilder;
+import org.janelia.saalfeldlab.n5.N5Exception;
+import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
 
 /**
  * @author Stephan Saalfeld &lt;saalfelds@janelia.hhmi.org&gt;
@@ -11,8 +10,6 @@ import com.google.gson.GsonBuilder;
  *
  */
 public class N5ZarrReader extends ZarrKeyValueReader {
-
-	protected static Version VERSION = new Version(2, 0, 0);
 
 	/**
 	 * Opens an {@link N5ZarrReader} at a given base path with a custom
@@ -47,8 +44,7 @@ public class N5ZarrReader extends ZarrKeyValueReader {
 			final boolean cacheMeta) throws N5Exception {
 
 		super(
-				new FileSystemKeyValueAccess(),
-				basePath,
+				new FileSystemKeyValueRoot(basePath),
 				gsonBuilder,
 				mapN5DatasetAttributes,
 				mergeAttributes,

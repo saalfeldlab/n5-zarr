@@ -1,5 +1,7 @@
 package org.janelia.saalfeldlab.n5.zarr.v3;
 
+import org.janelia.saalfeldlab.n5.zarr.ZarrVersion;
+
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -18,37 +20,40 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
 
 import org.janelia.saalfeldlab.n5.AbstractN5Test;
+import org.janelia.saalfeldlab.n5.ByteArrayDataBlock;
 import org.janelia.saalfeldlab.n5.Compression;
+import org.janelia.saalfeldlab.n5.ContainerDialect;
 import org.janelia.saalfeldlab.n5.DataBlock;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
-import org.janelia.saalfeldlab.n5.FileSystemKeyValueAccess;
 import org.janelia.saalfeldlab.n5.GsonKeyValueN5Writer;
 import org.janelia.saalfeldlab.n5.GzipCompression;
 import org.janelia.saalfeldlab.n5.IntArrayDataBlock;
-import org.janelia.saalfeldlab.n5.KeyValueAccess;
+import org.janelia.saalfeldlab.n5.KeyValueRoot;
 import org.janelia.saalfeldlab.n5.N5Exception;
-import org.janelia.saalfeldlab.n5.N5Exception.N5ClassCastException;
+import org.janelia.saalfeldlab.n5.N5Path;
+import org.janelia.saalfeldlab.n5.N5Path.N5DirectoryPath;
 import org.janelia.saalfeldlab.n5.N5Reader;
 import org.janelia.saalfeldlab.n5.N5Reader.Version;
 import org.janelia.saalfeldlab.n5.N5Writer;
 import org.janelia.saalfeldlab.n5.NameConfigAdapter;
 import org.janelia.saalfeldlab.n5.RawCompression;
-import org.janelia.saalfeldlab.n5.StringDataBlock;
+import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
 import org.janelia.saalfeldlab.n5.blosc.BloscCompression;
 import org.janelia.saalfeldlab.n5.codec.RawBlockCodecInfo;
 import org.janelia.saalfeldlab.n5.imglib2.N5Utils;
 import org.janelia.saalfeldlab.n5.readdata.VolatileReadData;
 import org.janelia.saalfeldlab.n5.zarr.Filter;
+import org.janelia.saalfeldlab.n5.zarr.ZarrDatasetAttributes;
 import org.janelia.saalfeldlab.n5.zarr.ZarrKeyValueWriter;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkAttributes;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkGrid;
 import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.DefaultChunkKeyEncoding;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo;
 import org.janelia.scicomp.n5.zstandard.ZstandardCompression;
 import org.junit.Assert;
 import org.junit.Ignore;
@@ -56,10 +61,7 @@ import org.junit.Test;
 
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
-import com.google.gson.reflect.TypeToken;
 
 import net.imglib2.RandomAccess;
 import net.imglib2.RandomAccessibleInterval;
@@ -77,10 +79,6 @@ public class ZarrV3Test extends AbstractN5Test {
 
 	static private final String testZarrDatasetName = "/test/data";
 
-	public static KeyValueAccess createKeyValueAccess() {
-		return new FileSystemKeyValueAccess();
-	}
-
 	@Override
 	protected String tempN5Location() {
 
@@ -95,7 +93,8 @@ public class ZarrV3Test extends AbstractN5Test {
 	protected N5Writer createN5Writer()  {
 
 		final String testDirPath = tempN5Location();
-		return new ZarrV3KeyValueWriter(createKeyValueAccess(), testDirPath, new GsonBuilder(), true);
+		return new ZarrV3KeyValueWriter(new FileSystemKeyValueRoot(testDirPath), new GsonBuilder(), true);
+		// TODO: shouldn't this set cacheAttributes==false?
 	}
 
 	@Override
@@ -121,7 +120,7 @@ public class ZarrV3Test extends AbstractN5Test {
 			final String dimensionSeparator,
 			final boolean cacheAttributes) {
 
-		final ZarrV3KeyValueWriter tempWriter = new ZarrV3KeyValueWriter(createKeyValueAccess(), location, gsonBuilder, cacheAttributes);
+		final ZarrV3KeyValueWriter tempWriter = new ZarrV3KeyValueWriter(new FileSystemKeyValueRoot(location), gsonBuilder, cacheAttributes);
 		tempWriters.add(tempWriter);
 		return tempWriter;
 	}
@@ -129,7 +128,7 @@ public class ZarrV3Test extends AbstractN5Test {
 	@Override
 	protected N5Reader createN5Reader(final String location, final GsonBuilder gson) throws IOException {
 
-		return new ZarrV3KeyValueReader(createKeyValueAccess(), location, gson, false);
+		return new ZarrV3KeyValueReader(new FileSystemKeyValueRoot(location), gson, false);
 	}
 
 	@Override
@@ -172,7 +171,7 @@ public class ZarrV3Test extends AbstractN5Test {
 
 		final String path = "src/test/resources/shardExamples/test.zarr/mid_sharded";
 		try (ZarrV3KeyValueReader n5 = new ZarrV3KeyValueReader(
-				new FileSystemKeyValueAccess(), path, addZarrAdapters(new GsonBuilder()), true)) {
+				new FileSystemKeyValueRoot(path), addZarrAdapters(new GsonBuilder()), true)) {
 
 			final ChunkGrid chunkGrid = n5.getAttribute("/", "chunk_grid", ChunkGrid.class);
 			final ChunkKeyEncoding chunkKeyEncoding = n5.getAttribute("/", "chunk_key_encoding", ChunkKeyEncoding.class);
@@ -180,35 +179,97 @@ public class ZarrV3Test extends AbstractN5Test {
 		}
 	}
 
-	@Override
 	@Test
-	public void testCreateGroup() {
+	public void testCreateNestedDataset() throws IOException {
 
-		// for zarr, create group does not create intermediate groups
-		// or should it?
-		try (N5Writer n5 = createTempN5Writer()) {
-			n5.createGroup(groupName);
-			assertTrue("Group does not exist: " + groupName, n5.exists(groupName));
+		final String datasetName = "/test/nested/data";
+		final String[] parents = {"/test/nested", "/test", "/"};
+
+		final String testDirPath = tempN5Location();
+		try (GsonKeyValueN5Writer n5Nested = (GsonKeyValueN5Writer) createTempN5Writer(testDirPath, "/")) {
+			n5Nested.createDataset(datasetName, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
+			assertTrue("Dataset does not exist", n5Nested.datasetExists(datasetName));
+			for (String parent : parents)
+				assertTrue("Parent group does not exist: " + parent, n5Nested.groupExists(parent));
 		}
 	}
 
-
 	@Test
-	@Ignore
-	public void testCreateNestedDataset() throws IOException {
+	public void testChunkKeyEncodingSeparator() throws IOException {
 
 		final String datasetName = "/test/nested/data";
 
 		final String testDirPath = tempN5Location();
-		final ZarrV3KeyValueWriter zarrNested = (ZarrV3KeyValueWriter)createTempN5Writer(testDirPath, "/");
+		try (N5Writer n5 = createTempN5Writer(testDirPath, "/")) {
+			n5.createDataset(datasetName, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
 
-		zarrNested.createDataset(datasetName, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
+			final ZarrV3DatasetAttributes dsetAttrs = (ZarrV3DatasetAttributes)n5.getDatasetAttributes(datasetName);
+			final String sep = ((DefaultChunkKeyEncoding)dsetAttrs.getChunkAttributes().getKeyEncoding()).getSeparator();
+			assertEquals("/", sep);
+		}
+	}
 
-		final ZarrV3DatasetAttributes dsetAttrs = (ZarrV3DatasetAttributes)zarrNested.getDatasetAttributes(datasetName);
-		final String sep = ((DefaultChunkKeyEncoding)dsetAttrs.getChunkAttributes().getKeyEncoding()).getSeparator();
-		assertEquals("/", sep);
+	/**
+	 * Asserts that a newly created dataset has {@code fill_value} as a JSON number, or as {@code null} (not as a string).
+	 * <p>
+	 * The shorter ways to get at the value would each break that assertion, so the whole document
+	 * is read through {@link ZarrV3Dialect#getRawAttributes(N5DirectoryPath)}:
+	 * <ul>
+	 * <li>{@code getAttribute(datasetName, "fill_value", JsonElement.class)} cannot see it at all:
+	 * {@link ZarrV3Dialect}'s attribute methods address only {@code zarr.json}'s user
+	 * {@code attributes} member, and the fill value is not in it.</li>
+	 * <li>{@link ZarrV3Dialect#getRawAttribute} with {@code JsonElement.class} returns {@code null}
+	 * both for a JSON {@code null} and for a missing key, so it would reject the legal {@code null}
+	 * and could not tell it apart from an absent {@code fill_value}.</li>
+	 * <li>{@link ZarrV3DatasetAttributes} does not retain the JSON type: its adapter reads the key
+	 * with {@code getAsString()} and re-derives a {@code JsonPrimitive} from that string, so
+	 * {@code 0} and {@code "0"} in the document parse to the same object.</li>
+	 * </ul>
+	 */
+	@Test
+	public void testFillValue() throws IOException {
 
-		// TODO test that parents of nested dataset are groups
+		try (GsonKeyValueN5Writer n5 = (GsonKeyValueN5Writer)createTempN5Writer()) {
+			n5.createDataset(datasetName, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
+
+			final ZarrV3Dialect containerDialect = (ZarrV3Dialect) n5.getContainerDialect();
+			final JsonObject zarrJson = containerDialect.getRawAttributes(N5DirectoryPath.of(datasetName)).getAsJsonObject();
+			assertTrue("zarr.json has no fill_value", zarrJson.has("fill_value"));
+			final JsonElement fillValueJson = zarrJson.get("fill_value");
+			assertTrue(fillValueJson.isJsonNull() || fillValueJson.getAsJsonPrimitive().isNumber());
+		}
+	}
+
+	/**
+	 * A transpose codec must be written to {@code zarr.json}: the writer applies it
+	 * to every chunk, so a reader that does not find it there returns the data
+	 * transposed. (The order must not be the identity, which is simplified away.)
+	 */
+	@Test
+	public void testTransposeCodecRoundTrip() throws IOException {
+
+		final long[] dims = {4, 3, 2};
+		final int[] bs = {4, 3, 2};
+		final int[] order = {1, 2, 0};
+		final byte[] data = new byte[24];
+		for (int i = 0; i < data.length; i++)
+			data[i] = (byte)i;
+
+		final String location = tempN5Location();
+		try (N5Writer n5 = createTempN5Writer(location)) {
+			final ZarrV3DatasetAttributes attrs = ZarrV3DatasetAttributes.builder(dims, DataType.UINT8)
+					.blockSize(bs)
+					.datasetCodecInfos(new TransposeCodecInfo(order))
+					.build();
+			n5.createDataset(datasetName, attrs);
+			n5.writeChunk(datasetName, attrs, new ByteArrayDataBlock(bs, new long[3], data.clone()));
+
+			try (N5Reader reader = createN5Reader(location, new GsonBuilder())) {
+				final DatasetAttributes read = reader.getDatasetAttributes(datasetName);
+				assertEquals(1, read.getDatasetCodecInfos().length);
+				assertArrayEquals(data, (byte[])reader.readChunk(datasetName, read, 0, 0, 0).getData());
+			}
+		}
 	}
 
 	@Test
@@ -242,20 +303,15 @@ public class ZarrV3Test extends AbstractN5Test {
 
 		try (final N5Writer writer = createTempN5Writer()) {
 
-			@SuppressWarnings("resource") // closed by the try block above
-			final ZarrV3KeyValueWriter zarr = (ZarrV3KeyValueWriter)writer;
-
 			final Version n5Version = writer.getVersion();
-			assertEquals(n5Version, ZarrV3KeyValueReader.VERSION);
+			assertEquals(n5Version, ZarrVersion.ZARR_3_VERSION);
 
-			final JsonObject bumpVersion = new JsonObject();
-			final JsonElement elem = zarr.getRawAttributes("/");
-			elem.getAsJsonObject().add(ZarrV3DatasetAttributes.ZARR_FORMAT_KEY,
-					new JsonPrimitive(ZarrV3KeyValueReader.VERSION.getMajor() + 1));
-			zarr.writeAttributes("", elem);
+			// zarr_format is a top-level key of zarr.json, not a user attribute
+			((ZarrV3Dialect)((GsonKeyValueN5Writer)writer).getContainerDialect()).setRawAttribute(N5DirectoryPath.of(""),
+					ZarrVersion.ZARR_FORMAT_KEY, ZarrVersion.ZARR_3_VERSION.getMajor() + 1);
 
 			final Version version = writer.getVersion();
-			assertFalse(ZarrV3KeyValueReader.VERSION.isCompatible(version));
+			assertFalse(ZarrVersion.ZARR_3_VERSION.isCompatible(version));
 
 			// check that writer creation fails for incompatible version
 			assertThrows(N5Exception.N5IOException.class, () -> createTempN5Writer(writer.getURI().toString()));
@@ -263,66 +319,14 @@ public class ZarrV3Test extends AbstractN5Test {
 	}
 
 	@Test
+	@Ignore("zarr is v2/v3 via zarr_format, not with N5Reader.VERSION_KEY")
 	@Override
-	public void testReaderCreation() throws IOException, URISyntaxException {
+	public void testReaderCreationIncompatibleVersion() {}
 
-		final String canonicalPath = tempN5Location();
-		try (N5Writer writer = createTempN5Writer(canonicalPath)) {
-
-			final N5Reader n5r = createN5Reader(canonicalPath);
-			assertNotNull(n5r);
-
-			// existing directory without attributes is okay;
-			// Remove and create to remove attributes store
-			writer.remove("/");
-			writer.createGroup("/");
-			final N5Reader na = createN5Reader(canonicalPath);
-			assertNotNull(na);
-
-			// existing location with attributes, but no version
-			writer.remove("/");
-			writer.createGroup("/");
-			writer.setAttribute("/", "mystring", "ms");
-			final N5Reader wa = createN5Reader(canonicalPath);
-			assertNotNull(wa);
-
-			// non-existent directory should fail
-			writer.remove("/");
-			assertThrows(
-					"Non-existant location throws error",
-					N5Exception.N5IOException.class,
-					() -> {
-						final N5Reader test = createN5Reader(canonicalPath);
-						test.list("/");
-					});
-		}
-	}
-
-	@Override
 	@Test
-	public void testExists()  {
-
-		final String groupName2 = groupName + "-2";
-		final String datasetName2 = datasetName + "-2";
-		final String notExists = groupName + "-notexists";
-
-		try (N5Writer n5 = createTempN5Writer()) {
-
-			n5.createDataset(datasetName2, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
-			assertTrue(n5.exists(datasetName2));
-			assertTrue(n5.datasetExists(datasetName2));
-
-			n5.createGroup(groupName2);
-			assertTrue(n5.exists(groupName2));
-			assertFalse(n5.datasetExists(groupName2));
-
-			assertFalse(n5.exists(notExists));
-			assertFalse(n5.datasetExists(notExists));
-
-			assertTrue(n5.remove(datasetName2));
-			assertTrue(n5.remove(groupName2));
-		}
-	}
+	@Ignore("in zarr, a location without zarr_format is not a valid container")
+	@Override
+	public void testReaderCreationWithoutVersion() {}
 
 	@Override
 	@Test
@@ -334,33 +338,42 @@ public class ZarrV3Test extends AbstractN5Test {
 		try (N5Writer n5 = createTempN5Writer()) {
 
 			n5.createDataset(datasetName2, dimensions, blockSize, DataType.UINT64, getCompressions()[0]);
-			n5.setAttribute(datasetName2, "attr1", new double[]{1, 2, 3});
-			n5.setAttribute(datasetName2, "attr2", new String[]{"a", "b", "c"});
-			n5.setAttribute(datasetName2, "attr3", 1.0);
-			n5.setAttribute(datasetName2, "attr4", "a");
-			n5.setAttribute(datasetName2, "attr5", 5.4);
-
-			Map<String, Class<?>> attributesMap = n5.listAttributes(datasetName2);
-			assertSame(attributesMap.get("attr1"), long[].class);
-			assertSame(attributesMap.get("attr2"), String[].class);
-			assertSame(attributesMap.get("attr3"), long.class);
-			assertSame(attributesMap.get("attr4"), String.class);
-			assertSame(attributesMap.get("attr5"), double.class);
+			setListAttributes(n5, datasetName2);
+			assertListAttributes(n5.listAttributes(datasetName2));
 
 			n5.createGroup(groupName2);
-			n5.setAttribute(groupName2, "attr1", new double[]{1, 2, 3});
-			n5.setAttribute(groupName2, "attr2", new String[]{"a", "b", "c"});
-			n5.setAttribute(groupName2, "attr3", 1.0);
-			n5.setAttribute(groupName2, "attr4", "a");
-			n5.setAttribute(groupName2, "attr5", 5.4);
-
-			attributesMap = n5.listAttributes(datasetName2);
-			assertSame(attributesMap.get("attr1"), long[].class);
-			assertSame(attributesMap.get("attr2"), String[].class);
-			assertSame(attributesMap.get("attr3"), long.class);
-			assertSame(attributesMap.get("attr4"), String.class);
-			assertSame(attributesMap.get("attr5"), double.class);
+			setListAttributes(n5, groupName2);
+			assertListAttributes(n5.listAttributes(groupName2));
 		}
+	}
+
+	/**
+	 * The attribute values of {@link #testListAttributes()}. Note the whole-number {@code double}s:
+	 * zarr round-trips them through json as integers, which is what makes the expectations in
+	 * {@link #assertListAttributes(Map)} differ from {@code AbstractN5Test}'s.
+	 */
+	private static void setListAttributes(final N5Writer n5, final String path) {
+
+		n5.setAttribute(path, "attr1", new double[]{1, 2, 3});
+		n5.setAttribute(path, "attr2", new String[]{"a", "b", "c"});
+		n5.setAttribute(path, "attr3", 1.0);
+		n5.setAttribute(path, "attr4", "a");
+		n5.setAttribute(path, "attr5", 5.4);
+		n5.setAttribute(path, "attr6", 1);
+		n5.setAttribute(path, "attr7", new double[]{1, 2, 3.1});
+		n5.setAttribute(path, "attr8", new Object[]{"1", 2, 3.1});
+	}
+
+	private static void assertListAttributes(final Map<String, Class<?>> attributesMap) {
+
+		assertSame(long[].class, attributesMap.get("attr1"));
+		assertSame(String[].class, attributesMap.get("attr2"));
+		assertSame(long.class, attributesMap.get("attr3"));
+		assertSame(String.class, attributesMap.get("attr4"));
+		assertSame(double.class, attributesMap.get("attr5"));
+		assertSame(long.class, attributesMap.get("attr6"));
+		assertSame(double[].class, attributesMap.get("attr7"));
+		assertSame(Object[].class, attributesMap.get("attr8"));
 	}
 
 	@Override
@@ -388,24 +401,8 @@ public class ZarrV3Test extends AbstractN5Test {
 	@Test
 	@Override
 	@Ignore(value = "No String type in Zarr v3")
-	public void testWriteReadStringBlock()  {
-		final DataType dataType = DataType.STRING;
-		final int[] blockSize = new int[]{3, 2, 1};
-		final String[] stringBlock = new String[]{"", "a", "bc", "de", "fgh", ":-þ"};
-		final Compression[] compressions = this.getCompressions();
+	public void testWriteReadStringBlock() {
 
-		for (final Compression compression : compressions) {
-
-			try (final N5Writer n5 = createTempN5Writer()) {
-				n5.createDataset("/test/group/dataset", dimensions, blockSize, dataType, compression);
-				final DatasetAttributes attributes = n5.getDatasetAttributes("/test/group/dataset");
-				final StringDataBlock dataBlock = new StringDataBlock(blockSize, new long[]{0L, 0L, 0L}, stringBlock);
-				n5.writeChunk("/test/group/dataset", attributes, dataBlock);
-				final DataBlock<?> loadedDataBlock = n5.readChunk("/test/group/dataset", attributes, 0L, 0L, 0L);
-				assertArrayEquals(stringBlock, (String[])loadedDataBlock.getData());
-				assertTrue(n5.remove("/test/group/dataset"));
-			}
-		}
 	}
 
 	@Test
@@ -434,14 +431,14 @@ public class ZarrV3Test extends AbstractN5Test {
 
 		try (final N5Writer n5 = createTempN5Writer()) {
 
-			final KeyValueAccess kva = ((GsonKeyValueN5Writer)n5).getKeyValueAccess();
+			final KeyValueRoot kvr = ((GsonKeyValueN5Writer)n5).getKeyValueRoot();
 
 			// big endian
 			n5.createDataset("be", attrsBE);
 			n5.writeBlock("be", attrsBE, blk);
 			assertArrayEquals(data, (int[])n5.readBlock("be", n5.getDatasetAttributes("be"), 0).getData());
 
-			final ByteBuffer beBuf = getBuffer(kva, kva.compose(n5.getURI(), "be", "c", "0"));
+			final ByteBuffer beBuf = getBuffer(kvr, N5Path.N5FilePath.of("be/c/0"));
 			beBuf.order(ByteOrder.BIG_ENDIAN);
 			for (int i = 0; i < data.length; i++)
 				assertEquals(data[i], beBuf.getInt());
@@ -451,16 +448,16 @@ public class ZarrV3Test extends AbstractN5Test {
 			n5.writeBlock("le", attrsLE, blk);
 			assertArrayEquals(data, (int[])n5.readBlock("le", n5.getDatasetAttributes("le"), 0).getData());
 
-			final ByteBuffer leBuf = getBuffer(kva, kva.compose(n5.getURI(), "le", "c", "0"));
+			final ByteBuffer leBuf = getBuffer(kvr, N5Path.N5FilePath.of("le/c/0"));
 			leBuf.order(ByteOrder.LITTLE_ENDIAN);
 			for (int i = 0; i < data.length; i++)
 				assertEquals(data[i], leBuf.getInt());
 		}
 	}
 
-	private ByteBuffer getBuffer(KeyValueAccess kva, String key) {
+	private ByteBuffer getBuffer(final KeyValueRoot kvr, final N5Path.N5FilePath key) {
 
-		try (final VolatileReadData rd = kva.createReadData(key)) {
+		try (final VolatileReadData rd = kvr.createReadData(key)) {
 			final ByteBuffer buf = rd.materialize().toByteBuffer();
 			return buf;
 		}
@@ -670,7 +667,7 @@ public class ZarrV3Test extends AbstractN5Test {
 		final RandomAccessibleInterval<UnsignedIntType> a3x2_c_bu4_f1_after = N5Utils.open(n5Zarr, datasetName);
 		assertIsSequence(Views.interval(a3x2_c_bu4_f1_after, a3x2_c_bu4_f1), refUnsignedInt);
 		final RandomAccess<UnsignedIntType> ra = a3x2_c_bu4_f1_after.randomAccess();
-		final int fill_value = Integer.parseInt(n5Zarr.getZArrayAttributes(datasetName).getFillValue());
+		final int fill_value = Integer.parseInt(n5Zarr.getDatasetAttributes(datasetName).getFillValue());
 		ra.setPosition(shape[0] - 5, 0);
 		assertEquals(fill_value, ra.get().getInteger());
 		ra.setPosition(shape[1] - 5, 1);
@@ -733,85 +730,14 @@ public class ZarrV3Test extends AbstractN5Test {
 		assertTrue(n5Zarr.exists(testZarrDatasetName) && !n5Zarr.datasetExists(testZarrDatasetName));
 
 		/* array parameters */
-		final DatasetAttributes datasetAttributesC = n5Zarr.getDatasetAttributes(testZarrDatasetName + "/3x2_c_u1");
+		final ZarrDatasetAttributes datasetAttributesC = n5Zarr.getDatasetAttributes(testZarrDatasetName + "/3x2_c_u1");
 		assertArrayEquals(datasetAttributesC.getDimensions(), new long[]{3, 2});
 		assertArrayEquals(datasetAttributesC.getBlockSize(), new int[]{3, 2});
 		assertEquals(datasetAttributesC.getDataType(), DataType.UINT8);
-		assertEquals(n5Zarr.getZArrayAttributes(testZarrDatasetName + "/3x2_c_u1").getDimensionSeparator(), "/");
+		assertEquals(datasetAttributesC.getDimensionSeparator(), "/");
 
 		final UnsignedByteType refUnsignedByte = new UnsignedByteType();
 		assertIsSequence(N5Utils.open(n5Zarr, testZarrDatasetName + "/3x2_c_u1"), refUnsignedByte);
-	}
-
-	@Test
-	@Override
-	public void testAttributes()  {
-
-		try (final N5Writer n5 = createTempN5Writer()) {
-
-			n5.createGroup(groupName);
-
-			n5.setAttribute(groupName, "key1", "value1");
-			// length 1 because it does not include "zarr_version"
-			Assert.assertEquals(1, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", String.class));
-			/* type interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", new TypeToken<String>() {
-
-			}.getType()));
-
-			final Map<String, String> newAttributes = new HashMap<>();
-			newAttributes.put("key2", "value2");
-			newAttributes.put("key3", "value3");
-			n5.setAttributes(groupName, newAttributes);
-
-			Assert.assertEquals(3, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", String.class));
-			Assert.assertEquals("value2", n5.getAttribute(groupName, "key2", String.class));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", String.class));
-			/* type interface */
-			Assert.assertEquals("value1", n5.getAttribute(groupName, "key1", new TypeToken<String>() {
-
-			}.getType()));
-			Assert.assertEquals("value2", n5.getAttribute(groupName, "key2", new TypeToken<String>() {
-
-			}.getType()));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", new TypeToken<String>() {
-
-			}.getType()));
-
-			n5.setAttribute(groupName, "key1", 1);
-			n5.setAttribute(groupName, "key2", 2);
-
-			Assert.assertEquals(3, n5.listAttributes(groupName).size());
-			/* class interface */
-			Assert.assertEquals(new Integer(1), n5.getAttribute(groupName, "key1", Integer.class));
-			Assert.assertEquals(new Integer(2), n5.getAttribute(groupName, "key2", Integer.class));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", String.class));
-			/* type interface */
-			Assert
-					.assertEquals(
-							new Integer(1),
-							n5.getAttribute(groupName, "key1", new TypeToken<Integer>() {
-
-							}.getType()));
-			Assert
-					.assertEquals(
-							new Integer(2),
-							n5.getAttribute(groupName, "key2", new TypeToken<Integer>() {
-
-							}.getType()));
-			Assert.assertEquals("value3", n5.getAttribute(groupName, "key3", new TypeToken<String>() {
-
-			}.getType()));
-
-			n5.removeAttribute(groupName, "key1");
-			n5.removeAttribute(groupName, "key2");
-			n5.removeAttribute(groupName, "key3");
-			Assert.assertEquals(0, n5.listAttributes(groupName).size());
-		}
 	}
 
 	@Test
@@ -825,58 +751,10 @@ public class ZarrV3Test extends AbstractN5Test {
 	@Test
 	@Override
 	@Ignore
-	public void testNullAttributes()  {
+	public void testNullAttributes() {
 
-		// serializeNulls must be on for Zarr to be able to write datasets with raw compression
-
-		/* serializeNulls*/
-		try (N5Writer writer = createTempN5Writer(tempN5Location(), new GsonBuilder().serializeNulls())) {
-
-			writer.createGroup(groupName);
-			writer.setAttribute(groupName, "nullValue", null);
-			assertNull(writer.getAttribute(groupName, "nullValue", Object.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "nullValue", JsonElement.class));
-			final HashMap<String, Object> nulls = new HashMap<>();
-			nulls.put("anotherNullValue", null);
-			nulls.put("structured/nullValue", null);
-			nulls.put("implicitNulls[3]", null);
-			writer.setAttributes(groupName, nulls);
-
-			assertNull(writer.getAttribute(groupName, "anotherNullValue", Object.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "anotherNullValue", JsonElement.class));
-
-			assertNull(writer.getAttribute(groupName, "structured/nullValue", Object.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "structured/nullValue", JsonElement.class));
-
-			assertNull(writer.getAttribute(groupName, "implicitNulls[3]", Object.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "implicitNulls[3]", JsonElement.class));
-
-			assertNull(writer.getAttribute(groupName, "implicitNulls[1]", Object.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "implicitNulls[1]", JsonElement.class));
-
-			/* Negative test; a value that truly doesn't exist will still return `null` but will also return `null` when querying as a `JsonElement` */
-			assertNull(writer.getAttribute(groupName, "implicitNulls[10]", Object.class));
-			assertNull(writer.getAttribute(groupName, "implicitNulls[10]", JsonElement.class));
-
-			assertNull(writer.getAttribute(groupName, "keyDoesn'tExist", Object.class));
-			assertNull(writer.getAttribute(groupName, "keyDoesn'tExist", JsonElement.class));
-
-			/* check existing value gets overwritten */
-			writer.setAttribute(groupName, "existingValue", 1);
-			assertEquals((Integer)1, writer.getAttribute(groupName, "existingValue", Integer.class));
-			writer.setAttribute(groupName, "existingValue", null);
-			assertThrows(N5ClassCastException.class, () -> writer.getAttribute(groupName, "existingValue", Integer.class));
-			assertEquals(JsonNull.INSTANCE, writer.getAttribute(groupName, "existingValue", JsonElement.class));
-		}
+		// NB: body removed -- it was dead under @Ignore and a copy of the live
+		// N5ZarrTest.testNullAttributes, which is where to look for what it covered.
 	}
 
-	@Test
-	@Override
-	@Ignore
-	public void testRootLeaves() {
-
-		// This tests serializing primitives, and arrays at the root of an n5's attributes,
-		// since .zattrs must be a json object, this would test invalide behavior for zarr,
-		// therefore this test is ignored.
-	}
 }

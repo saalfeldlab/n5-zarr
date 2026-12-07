@@ -1,9 +1,13 @@
 package org.janelia.saalfeldlab.n5.zarr.v3;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_3_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import java.lang.reflect.Type;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.stream.IntStream;
 
 import org.apache.commons.lang3.ArrayUtils;
@@ -18,8 +22,7 @@ import org.janelia.saalfeldlab.n5.codec.CodecParser;
 import org.janelia.saalfeldlab.n5.codec.DataCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.DatasetCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.N5BlockCodecInfo;
-import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodec;
-import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodecInfo;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodec;
 import org.janelia.saalfeldlab.n5.shard.DefaultShardCodecInfo;
 import org.janelia.saalfeldlab.n5.shard.ShardCodecInfo;
 import org.janelia.saalfeldlab.n5.shard.ShardIndex.IndexLocation;
@@ -27,7 +30,7 @@ import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkAttributes;
 import org.janelia.saalfeldlab.n5.zarr.chunks.DefaultChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.RegularChunkGrid;
 import org.janelia.saalfeldlab.n5.zarr.codec.PaddedRawBlockCodecInfo;
-import org.janelia.saalfeldlab.n5.zarr.codec.transpose.ZarrTransposeCodecInfo;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
@@ -41,7 +44,7 @@ import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 
-public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3Node {
+public final class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3Node {
 
 	private static final long serialVersionUID = 6926530453545002018L;
 
@@ -53,7 +56,6 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 	public static final String DIMENSION_NAMES_KEY = "dimension_names";
 	public static final String CODECS_KEY = "codecs";
 
-	public static final int FORMAT = 3;
 
 	public static final String[] REQUIRED_KEYS = new String[]{
 			ZARR_FORMAT_KEY, NODE_TYPE_KEY,
@@ -221,11 +223,11 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		return new PaddedRawBlockCodecInfo(ByteOrder.nativeOrder(), getFillBytes());
 	}
 
-	protected static BlockCodecInfo defaultShardCodecInfo(int[] blockSize, DataCodecInfo[] dataCodecInfos,
+	protected static BlockCodecInfo defaultShardCodecInfo(int[] innerBlockSize, DataCodecInfo[] dataCodecInfos,
 			DataCodecInfo[] shardIndexDataCodecInfos) {
 
 		return new DefaultShardCodecInfo(
-				blockSize,
+				innerBlockSize,
 				new PaddedRawBlockCodecInfo(),
 				toZarrV3(dataCodecInfos),
 				new PaddedRawBlockCodecInfo(),
@@ -338,6 +340,27 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		return chunkAttributes.getChunkPath(gridPosition);
 	}
 
+	/**
+	 * Returns a copy of these {@code ZarrV3DatasetAttributes} with the given
+	 * {@code dimensions} (in N5 order). Everything else (chunk grid, chunk key
+	 * encoding, data type, fill value, dimension names, codecs) is kept.
+	 */
+	@Override
+	public ZarrV3DatasetAttributes withDimensions(final long[] dimensions) {
+
+		if (dimensions.length != getNumDimensions())
+			throw new IllegalArgumentException("Expected " + getNumDimensions() + " dimensions, but got " + dimensions.length);
+		return new ZarrV3DatasetAttributes(
+				dimensions.clone(),
+				chunkAttributes,
+				zarrDataType,
+				fillValue.isJsonNull() ? null : fillValue.getAsString(),
+				dimensionNames,
+				getBlockCodecInfo(),
+				getDatasetCodecInfos(),
+				getDataCodecInfos());
+	}
+
 	@Deprecated
 	public Compression getCompression() {
 
@@ -390,7 +413,7 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 
 	public int getZarrFormat() {
 
-		return FORMAT;
+		return ZARR_3_VERSION.getMajor();
 	}
 
 	public String getFillValue() {
@@ -424,39 +447,62 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		public ZarrV3DatasetAttributes deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) {
 
 			final JsonObject obj = json.getAsJsonObject();
-			try {
-				final int zarrFormat = obj.get(ZARR_FORMAT_KEY).getAsInt();
-				if (zarrFormat != FORMAT)
-					return null;
+			final int zarrFormat = getRequired(obj, ZARR_FORMAT_KEY).getAsInt();
+			if (zarrFormat != ZARR_3_VERSION.getMajor())
+				throw new JsonParseException("Invalid " + ZARR_FORMAT_KEY + ": " + zarrFormat);
 
-				final CodecParser parsedCodecs = new CodecParser(context.deserialize(obj.get(CODEC_KEY), CodecInfo[].class));
-				final DatasetCodecInfo[] datasetCodecs = simplifyDatasetCodecs(parsedCodecs.datasetCodecInfos);
-				final BlockCodecInfo blockCodec = parsedCodecs.blockCodecInfo;
-				final DataCodecInfo[] dataCodecs = parsedCodecs.dataCodecInfos;
+			final String nodeType = getRequired(obj, NODE_TYPE_KEY).getAsString();
+			if (!nodeType.equals(NodeType.ARRAY.toString()))
+				throw new JsonParseException("Invalid " + NODE_TYPE_KEY + ": " + obj.get(NODE_TYPE_KEY));
 
-				final String typestr = obj.get(DATA_TYPE_KEY).getAsString();
-				final ZarrV3DataType dataType = ZarrV3DataType.valueOf(typestr.toLowerCase());
+			final CodecInfo[] codecs = context.deserialize(getRequired(obj, CODEC_KEY), CodecInfo[].class);
+			if (Arrays.asList(codecs).contains(null))
+				throw new JsonParseException("Invalid " + CODEC_KEY + ": " + obj.get(CODEC_KEY));
+			final CodecParser parsedCodecs = new CodecParser(codecs);
+			final DatasetCodecInfo[] datasetCodecs = simplifyDatasetCodecs(parsedCodecs.datasetCodecInfos);
+			final BlockCodecInfo blockCodec = parsedCodecs.blockCodecInfo;
+			final DataCodecInfo[] dataCodecs = parsedCodecs.dataCodecInfos;
+			if (blockCodec == null)
+				throw new JsonParseException("Missing array-to-bytes codec in " + CODEC_KEY + ": " + obj.get(CODEC_KEY));
 
-				final long[] dimensions = context.deserialize(obj.get(SHAPE_KEY), long[].class);
-				final String[] dimensionNames = context.deserialize(obj.get(DIMENSION_NAMES_KEY), String[].class);
+			final String typestr = getRequired(obj, DATA_TYPE_KEY).getAsString();
+			final ZarrV3DataType dataType = ZarrV3DataType.valueOf(typestr.toLowerCase());
 
-				ArrayUtils.reverse(dimensions); // c- to f-order
-				ArrayUtils.reverse(dimensionNames); // c- to f-order
+			final long[] dimensions = context.deserialize(getRequired(obj, SHAPE_KEY), long[].class);
+			final String[] dimensionNames = context.deserialize(obj.get(DIMENSION_NAMES_KEY), String[].class);
 
-				final ChunkAttributes chunkAttributes = context.deserialize(obj, ChunkAttributes.class);
-				return new ZarrV3DatasetAttributes(
-						dimensions,
-						chunkAttributes,
-						dataType,
-						obj.get(FILL_VALUE_KEY).getAsString(),
-						dimensionNames,
-						blockCodec,
-						datasetCodecs,
-						dataCodecs);
+			ArrayUtils.reverse(dimensions); // c- to f-order
+			ArrayUtils.reverse(dimensionNames); // c- to f-order
 
-			} catch (final Exception e) {
-				return null;
-			}
+			getRequired(obj, CHUNK_GRID_KEY);
+			getRequired(obj, CHUNK_KEY_ENCODING_KEY);
+			final ChunkAttributes chunkAttributes = context.deserialize(obj, ChunkAttributes.class);
+			if (chunkAttributes.getGrid() == null)
+				throw new JsonParseException("Invalid " + CHUNK_GRID_KEY + ": " + obj.get(CHUNK_GRID_KEY));
+			if (chunkAttributes.getKeyEncoding() == null)
+				throw new JsonParseException("Invalid " + CHUNK_KEY_ENCODING_KEY + ": " + obj.get(CHUNK_KEY_ENCODING_KEY));
+
+			return new ZarrV3DatasetAttributes(
+					dimensions,
+					chunkAttributes,
+					dataType,
+					getRequired(obj, FILL_VALUE_KEY).getAsString(),
+					dimensionNames,
+					blockCodec,
+					datasetCodecs,
+					dataCodecs);
+		}
+
+		/**
+		 * Get the value of a required {@code key}, which must not be missing or
+		 * json {@code null}.
+		 */
+		private static JsonElement getRequired(final JsonObject obj, final String key) throws JsonParseException {
+
+			final JsonElement element = obj.get(key);
+			if (element == null || element.isJsonNull())
+				throw new JsonParseException("Missing " + key);
+			return element;
 		}
 
 		@Override
@@ -522,18 +568,18 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 			// address this when other such codecs are implemented and supported
 
 			for (int i = 0; i < datasetCodecs.length; i++)
-				if (!(datasetCodecs[i] instanceof ZarrTransposeCodecInfo)) {
+				if (!(datasetCodecs[i] instanceof TransposeCodecInfo)) {
 					System.err.println("Warning: can not parse " + i + "th dataset codec."
 							+ "Trying to continue.");
 
 					return new DatasetCodecInfo[0];
 				}
 
-			ZarrTransposeCodecInfo[] transposeCodecs = new ZarrTransposeCodecInfo[datasetCodecs.length];
+			TransposeCodecInfo[] transposeCodecs = new TransposeCodecInfo[datasetCodecs.length];
 			for( int i = 0; i < datasetCodecs.length; i++ )
-				transposeCodecs[i] = (ZarrTransposeCodecInfo)datasetCodecs[i];
+				transposeCodecs[i] = (TransposeCodecInfo)datasetCodecs[i];
 
-			ZarrTransposeCodecInfo info = ZarrTransposeCodecInfo.concatenate(transposeCodecs);
+			TransposeCodecInfo info = TransposeCodecInfo.concatenate(transposeCodecs);
 			if (info == null || TransposeCodec.isIdentity(info.getOrder()))
 				return new DatasetCodecInfo[0];
 			else
@@ -567,10 +613,20 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		}
 	}
 
-	private static CodecInfo[] concatenateCodecs( ZarrV3DatasetAttributes attributes) {
-		final CodecInfo[] codecs = new CodecInfo[ attributes.getDataCodecInfos().length + 1 ];
-		codecs[0] = attributes.getBlockCodecInfo();
-		System.arraycopy(attributes.getDataCodecInfos(), 0, codecs, 1, attributes.getDataCodecInfos().length);
+	/**
+	 * The codecs in the order zarr lists them: array-to-array (the dataset
+	 * codecs), then array-to-bytes (the block codec), then bytes-to-bytes (the
+	 * data codecs).
+	 */
+	private static CodecInfo[] concatenateCodecs(ZarrV3DatasetAttributes attributes) {
+
+		final DatasetCodecInfo[] datasetCodecs = attributes.getDatasetCodecInfos();
+		final DataCodecInfo[] dataCodecs = attributes.getDataCodecInfos();
+
+		final CodecInfo[] codecs = new CodecInfo[datasetCodecs.length + 1 + dataCodecs.length];
+		System.arraycopy(datasetCodecs, 0, codecs, 0, datasetCodecs.length);
+		codecs[datasetCodecs.length] = attributes.getBlockCodecInfo();
+		System.arraycopy(dataCodecs, 0, codecs, datasetCodecs.length + 1, dataCodecs.length);
 		return codecs;
 	}
 
@@ -664,9 +720,9 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		}
 
 		/**
-		 * Sets the chunk shape (block size).
+		 * Sets the shard shape (block size).
 		 *
-		 * @param blockSize the chunk dimensions
+		 * @param blockSize the shard dimensions
 		 * @return this builder
 		 */
 		public Builder blockSize(final int[] blockSize) {
@@ -677,7 +733,7 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 
 		/**
 		 * Sets the chunk shape for sharded arrays.
-		 * When set, chunks will be grouped into shards of this size.
+		 * When set, chunks will be grouped into shards of {@link #blockSize}.
 		 *
 		 * @param chunkSize the shard dimensions
 		 * @return this builder
@@ -690,8 +746,8 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 			this.chunkSize = chunkSize.clone();
 			return this;
 		}
-		
-		private void validateBlockChunkSize( int[] blockSize, int[] chunkSize ) {
+
+		private void validateBlockChunkSize(final int[] blockSize, final int[] chunkSize) {
 
 			if (blockSize != null && chunkSize != null) {
 				for (int i = 0; i < chunkSize.length; i++) {
@@ -840,14 +896,12 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 			// Determine if sharding is enabled
 			if (blockSize != null && chunkSize != null) {
 				// if both blockSize and chunkSize are specified, the dataset is sharded
-				final int[] resolvedChunkSize = chunkSize != null
-						? chunkSize
-						: defaultChunkShape(dimensions);
+				final int[] innerBlockSize = chunkSize;
 
 				// Sharded configuration
 				final BlockCodecInfo resolvedBlockCodecInfo = blockCodecInfo != null
 						? blockCodecInfo
-						: defaultShardCodecInfo(resolvedChunkSize, dataCodecInfos, shardIndexDataCodecInfos);
+						: defaultShardCodecInfo(innerBlockSize, dataCodecInfos, shardIndexDataCodecInfos);
 
 				// For sharding, the outer chunk is the shard size
 				return new ZarrV3DatasetAttributes(
@@ -862,11 +916,10 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 			} else {
 				// one or both of blockSize or chunkSize is null.
 				// either one sets the block size
-				final int[] resolvedBlockSize; 
+				final int[] resolvedBlockSize;
 				if( chunkSize != null )
 					resolvedBlockSize = chunkSize;
 				else if( blockSize != null )
-					
 					resolvedBlockSize = blockSize;
 				else
 					resolvedBlockSize = defaultChunkShape(dimensions);
@@ -890,4 +943,15 @@ public class ZarrV3DatasetAttributes extends DatasetAttributes implements ZarrV3
 		}
 	}
 
+	@Override
+	public String toString() {
+		return new StringJoiner(", ", ZarrV3DatasetAttributes.class.getSimpleName() + "[", "]")
+				.add("chunkAttributes=" + chunkAttributes)
+				.add("zarrDataType=" + zarrDataType)
+				.add("fillValue=" + fillValue)
+				.add("dimensionNames=" + Arrays.toString(dimensionNames))
+				.add("fillBytes=" + Arrays.toString(fillBytes))
+				.add("super=" + super.toString())
+				.toString();
+	}
 }

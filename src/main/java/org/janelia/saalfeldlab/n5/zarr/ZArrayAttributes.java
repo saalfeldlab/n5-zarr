@@ -1,12 +1,17 @@
 package org.janelia.saalfeldlab.n5.zarr;
 
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_FORMAT_KEY;
+
 import java.lang.reflect.Type;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 
+import java.util.StringJoiner;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.RawCompression;
 import org.janelia.saalfeldlab.n5.zarr.ZarrCompressor.Raw;
@@ -29,7 +34,6 @@ import com.google.gson.reflect.TypeToken;
  */
 public class ZArrayAttributes {
 
-	public static final String zarrFormatKey = "zarr_format";
 	public static final String shapeKey = "shape";
 	public static final String chunksKey = "chunks";
 	public static final String dTypeKey = "dtype";
@@ -40,10 +44,10 @@ public class ZArrayAttributes {
 	public static final String dimensionSeparatorKey = "dimension_separator";
 
 	public static final String[] requiredKeys = new String[]{
-		zarrFormatKey, shapeKey, chunksKey, dTypeKey, compressorKey, fillValueKey, filtersKey
+		ZARR_FORMAT_KEY, shapeKey, chunksKey, dTypeKey, compressorKey, fillValueKey, filtersKey
 	};
 
-	public static final String[] allKeys = new String[] { zarrFormatKey, shapeKey, chunksKey, dTypeKey, compressorKey,
+	public static final String[] allKeys = new String[] { ZARR_FORMAT_KEY, shapeKey, chunksKey, dTypeKey, compressorKey,
 			fillValueKey, filtersKey, orderKey, dimensionSeparatorKey
 	};
 
@@ -176,7 +180,7 @@ public class ZArrayAttributes {
 
 		final HashMap<String, Object> map = new HashMap<>();
 
-		map.put(zarrFormatKey, zarr_format);
+		map.put(ZARR_FORMAT_KEY, zarr_format);
 		map.put(shapeKey, shape);
 		map.put(chunksKey, chunks);
 		map.put(dTypeKey, dtype.toString());
@@ -208,35 +212,56 @@ public class ZArrayAttributes {
 		public ZArrayAttributes deserialize(JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
 
 			final JsonObject obj = json.getAsJsonObject();
-			final JsonElement sepElem = obj.get("dimension_separator");
-			final JsonElement fillValueJson = obj.get(ZArrayAttributes.fillValueKey);
+			final JsonElement sepElem = obj.get(dimensionSeparatorKey);
+			final JsonElement fillValueJson = obj.get(fillValueKey);
 
-			try {
+			final int zarrFormat = getRequired(obj, ZARR_FORMAT_KEY).getAsInt();
+			if (zarrFormat != ZARR_2_VERSION.getMajor())
+				throw new JsonParseException("Invalid " + ZARR_FORMAT_KEY + ": " + zarrFormat);
 
-				final String typestr = context.deserialize(obj.get("dtype"), String.class);
+			final String typestr = context.deserialize(getRequired(obj, dTypeKey), String.class);
 
-				JsonElement filterArr = obj.get("filters");
-				final Collection<Filter> filters;
-				if (filterArr.isJsonNull())
-					filters = Collections.EMPTY_LIST;
-				else
-					filters = context.deserialize(filterArr, TypeToken.getParameterized(Collection.class, Filter.class).getType());
+			final JsonElement filterArr = obj.get(filtersKey);
+			if (filterArr == null)
+				throw new JsonParseException("Missing " + filtersKey);
+			final Collection<Filter> filters;
+			if (filterArr.isJsonNull())
+				filters = Collections.EMPTY_LIST;
+			else
+				filters = context.deserialize(filterArr, TypeToken.getParameterized(Collection.class, Filter.class).getType());
 
-				final DType dType = new DType(typestr, filters);
+			final DType dType = new DType(typestr, filters);
 
-				return new ZArrayAttributes(
-						obj.get("zarr_format").getAsInt(),
-						context.deserialize( obj.get("shape"), long[].class),
-						context.deserialize( obj.get("chunks"), int[].class),
-						dType, // fix
-						context.deserialize( obj.get("compressor"), ZarrCompressor.class),
-						fillValueJson,
-						obj.get("order").getAsCharacter(),
-						sepElem != null ? sepElem.getAsString() : ".",
-						filters);
-			} catch (final Exception e) {
-				return null;
-			}
+			final String order = getRequired(obj, orderKey).getAsString();
+			if (!order.equals("C") && !order.equals("F"))
+				throw new JsonParseException("Invalid " + orderKey + ": " + obj.get(orderKey));
+
+			final String dimensionSeparator = sepElem != null ? sepElem.getAsString() : ".";
+			if (!dimensionSeparator.equals(".") && !dimensionSeparator.equals("/"))
+				throw new JsonParseException("Invalid " + dimensionSeparatorKey + ": " + sepElem);
+
+			return new ZArrayAttributes(
+					zarrFormat,
+					context.deserialize(getRequired(obj, shapeKey), long[].class),
+					context.deserialize(getRequired(obj, chunksKey), int[].class),
+					dType,
+					context.deserialize(obj.get(compressorKey), ZarrCompressor.class),
+					fillValueJson,
+					order.charAt(0),
+					dimensionSeparator,
+					filters);
+		}
+
+		/**
+		 * Get the value of a required {@code key}, which must not be missing or
+		 * json {@code null}.
+		 */
+		private static JsonElement getRequired(final JsonObject obj, final String key) throws JsonParseException {
+
+			final JsonElement element = obj.get(key);
+			if (element == null || element.isJsonNull())
+				throw new JsonParseException("Missing " + key);
+			return element;
 		}
 
 		@Override
@@ -244,7 +269,7 @@ public class ZArrayAttributes {
 
 			final JsonObject jsonObject = new JsonObject();
 
-			jsonObject.addProperty("zarr_format", src.getZarrFormat());
+			jsonObject.addProperty(ZARR_FORMAT_KEY, src.getZarrFormat());
 			jsonObject.add("shape", context.serialize(src.getShape()));
 			jsonObject.add("chunks", context.serialize(src.getChunks()));
 			jsonObject.add("dtype", context.serialize(src.getDType().toString()));
@@ -274,4 +299,18 @@ public class ZArrayAttributes {
 
 	public static class EmptyZarrFilters { }
 
+	@Override
+	public String toString() {
+		return new StringJoiner(", ", ZArrayAttributes.class.getSimpleName() + "[", "]")
+				.add("zarr_format=" + zarr_format)
+				.add("shape=" + Arrays.toString(shape))
+				.add("chunks=" + Arrays.toString(chunks))
+				.add("dtype=" + dtype)
+				.add("compressor=" + compressor)
+				.add("fillValue=" + fillValue)
+				.add("order=" + order)
+				.add("dimensionSeparator='" + dimensionSeparator + "'")
+				.add("filters=" + filters)
+				.toString();
+	}
 }

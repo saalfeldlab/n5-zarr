@@ -2,6 +2,8 @@ package org.janelia.saalfeldlab.n5.zarr;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
+import java.util.Arrays;
+import java.util.StringJoiner;
 import org.apache.commons.lang3.ArrayUtils;
 import org.janelia.saalfeldlab.n5.Compression;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
@@ -9,13 +11,14 @@ import org.janelia.saalfeldlab.n5.codec.BlockCodecInfo;
 import org.janelia.saalfeldlab.n5.zarr.codec.PaddedRawBlockCodecInfo;
 
 import java.nio.ByteOrder;
-import java.util.HashMap;
+
+import static org.janelia.saalfeldlab.n5.zarr.ZarrVersion.ZARR_2_VERSION;
 
 /**
  * @author Stephan Saalfeld &lt;saalfelds@janelia.hhmi.org&gt;
  *
  */
-public class ZarrDatasetAttributes extends DatasetAttributes {
+public final class ZarrDatasetAttributes extends DatasetAttributes {
 
 	protected final ZArrayAttributes zarray;
 	protected final transient byte[] fillBytes;
@@ -74,6 +77,32 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 		return zarray;
 	}
 
+	/**
+	 * Returns a copy of these {@code ZarrDatasetAttributes} with the given
+	 * {@code dimensions} (in N5 order). Everything else in .zarray (chunks,
+	 * dtype, compressor, fill value, order, dimension separator, filters) is
+	 * kept.
+	 */
+	@Override
+	public ZarrDatasetAttributes withDimensions(final long[] dimensions) {
+
+		if (dimensions.length != getNumDimensions())
+			throw new IllegalArgumentException("Expected " + getNumDimensions() + " dimensions, but got " + dimensions.length);
+		final long[] shape = dimensions.clone();
+		if (isRowMajor())
+			ArrayUtils.reverse(shape);
+		return new ZarrDatasetAttributes(new ZArrayAttributes(
+				zarray.getZarrFormat(),
+				shape,
+				zarray.getChunks().clone(),
+				zarray.getDType(),
+				zarray.getCompressor(),
+				zarray.getFillValueJson(),
+				zarray.getOrder(),
+				zarray.getDimensionSeparator(),
+				zarray.getFilters()));
+	}
+
 	public boolean isRowMajor() {
 
 		return zarray.order == 'C';
@@ -82,6 +111,14 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 	public DType getDType() {
 
 		return zarray.getDType();
+	}
+
+	/**
+	 * @return {@code String} representation of the "fill_value" attribute.
+	 */
+	public String getFillValue() {
+
+		return zarray.getFillValue();
 	}
 
 	public byte[] getFillBytes() {
@@ -112,11 +149,6 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 		}
 
 		return pathStringBuilder.toString();
-	}
-
-	@Override
-	public HashMap<String, Object> asMap() {
-		return zarray.asMap();
 	}
 
 	private static boolean isRowMajor(final ZArrayAttributes zarray) {
@@ -168,12 +200,17 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 		}
 
 		final long[] shape = datasetAttributes.getDimensions().clone();
-		ArrayUtils.reverse(shape);
-		final int[] chunks = datasetAttributes.getChunkSize().clone();
-		ArrayUtils.reverse(chunks);
+		final int[] chunks = datasetAttributes.getBlockSize().clone();
+
+		// datasetAttributes has shape and chunks in F-order.
+		// If we want ZArrayAttributes with C-order, reverse
+		if (order == 'C') {
+			ArrayUtils.reverse(shape);
+			ArrayUtils.reverse(chunks);
+		}
 
 		final ZArrayAttributes zArrayAttributes = new ZArrayAttributes(
-				N5ZarrReader.VERSION.getMajor(),
+				ZARR_2_VERSION.getMajor(),
 				shape,
 				chunks,
 				dType,
@@ -184,5 +221,14 @@ public class ZarrDatasetAttributes extends DatasetAttributes {
 				dType.getFilters());
 
 		return zArrayAttributes;
+	}
+
+	@Override
+	public String toString() {
+		return new StringJoiner(", ", ZarrDatasetAttributes.class.getSimpleName() + "[", "]")
+				.add("zarray=" + zarray)
+				.add("fillBytes=" + Arrays.toString(fillBytes))
+				.add("super=" + super.toString())
+				.toString();
 	}
 }
