@@ -15,7 +15,7 @@ import org.janelia.saalfeldlab.n5.DataBlock;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
 import org.janelia.saalfeldlab.n5.DoubleArrayDataBlock;
-import org.janelia.saalfeldlab.n5.FileSystemKeyValueAccess;
+import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
 import org.janelia.saalfeldlab.n5.GsonKeyValueN5Writer;
 import org.janelia.saalfeldlab.n5.GzipCompression;
 import org.janelia.saalfeldlab.n5.KeyValueAccess;
@@ -25,7 +25,7 @@ import org.janelia.saalfeldlab.n5.codec.RawBlockCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.dataset.CastValueCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.dataset.ScaleOffsetCodecInfo;
 import org.janelia.saalfeldlab.n5.readdata.VolatileReadData;
-import org.janelia.saalfeldlab.n5.zarr.codec.transpose.ZarrTransposeCodecInfo;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo;
 import org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3DatasetAttributes;
 import org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3KeyValueReader;
 import org.janelia.saalfeldlab.n5.zarr.v3.ZarrV3KeyValueWriter;
@@ -60,7 +60,7 @@ public class ZarrV3DatasetCodecTests {
 		try {
 			final String path = Files.createTempDirectory("zarr-v3-dataset-codec-test").toUri().getPath();
 			final N5Writer writer = new ZarrV3KeyValueWriter(
-					new FileSystemKeyValueAccess(), path, new GsonBuilder(), false);
+					new FileSystemKeyValueRoot(path), new GsonBuilder(), false);
 			tempWriters.add(writer);
 			return writer;
 		} catch (final IOException e) {
@@ -344,7 +344,7 @@ public class ZarrV3DatasetCodecTests {
 		final ZarrV3DatasetAttributes attrs = ZarrV3DatasetAttributes
 				.builder(new long[]{4, 2}, DataType.INT16)
 				.blockSize(new int[]{4, 2})
-				.datasetCodecInfos(new ZarrTransposeCodecInfo(order))
+				.datasetCodecInfos(new TransposeCodecInfo(order))
 				.build();
 
 		try (final N5Writer n5 = createTempN5Writer()) {
@@ -352,14 +352,14 @@ public class ZarrV3DatasetCodecTests {
 			n5.createDataset("transposed", attrs);
 
 			final JsonObject zarrJson = zarrJson(n5, "transposed");
-			final JsonObject codec = findCodec(zarrJson, ZarrTransposeCodecInfo.TYPE);
+			final JsonObject codec = findCodec(zarrJson, TransposeCodecInfo.TYPE);
 			assertTrue("no transpose codec in zarr.json codecs array: "
 					+ zarrJson.getAsJsonArray("codecs"), codec != null);
 
 			final DatasetAttributes reopened = n5.getDatasetAttributes("transposed");
 			assertEquals("dataset codec count", 1, reopened.getDatasetCodecInfos().length);
 			assertArrayEquals("transpose order", order,
-					((ZarrTransposeCodecInfo)reopened.getDatasetCodecInfos()[0]).getOrder());
+					((TransposeCodecInfo)reopened.getDatasetCodecInfos()[0]).getOrder());
 		}
 	}
 

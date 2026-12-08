@@ -18,7 +18,7 @@ import org.janelia.saalfeldlab.n5.ByteArrayDataBlock;
 import org.janelia.saalfeldlab.n5.DataBlock;
 import org.janelia.saalfeldlab.n5.DataType;
 import org.janelia.saalfeldlab.n5.DatasetAttributes;
-import org.janelia.saalfeldlab.n5.FileSystemKeyValueAccess;
+import org.janelia.saalfeldlab.n5.FileSystemKeyValueRoot;
 import org.janelia.saalfeldlab.n5.FloatArrayDataBlock;
 import org.janelia.saalfeldlab.n5.N5Writer;
 import org.janelia.saalfeldlab.n5.N5Writer.DataBlockSupplier;
@@ -49,7 +49,7 @@ public class ZarrV3EdgeChunkPaddingTests {
 		try {
 			final String path = Files.createTempDirectory("zarr-v3-padding-test").toUri().getPath();
 			final N5Writer writer = new ZarrV3KeyValueWriter(
-					new FileSystemKeyValueAccess(), path, new GsonBuilder(), false);
+					new FileSystemKeyValueRoot(path), new GsonBuilder(), false);
 			tempWriters.add(writer);
 			return writer;
 		} catch (final IOException e) {
