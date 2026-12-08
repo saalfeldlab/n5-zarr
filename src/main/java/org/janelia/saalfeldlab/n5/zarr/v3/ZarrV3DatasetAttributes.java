@@ -25,8 +25,6 @@ import org.janelia.saalfeldlab.n5.codec.DatasetCodec;
 import org.janelia.saalfeldlab.n5.codec.DatasetCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.N5BlockCodecInfo;
 import org.janelia.saalfeldlab.n5.codec.PadCodec;
-import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodec;
-import org.janelia.saalfeldlab.n5.codec.transpose.TransposeCodecInfo;
 import org.janelia.saalfeldlab.n5.shard.DatasetAccess;
 import org.janelia.saalfeldlab.n5.shard.DefaultDatasetAccess;
 import org.janelia.saalfeldlab.n5.shard.DefaultShardCodecInfo;
@@ -38,6 +36,8 @@ import org.janelia.saalfeldlab.n5.zarr.chunks.ChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.DefaultChunkKeyEncoding;
 import org.janelia.saalfeldlab.n5.zarr.chunks.RegularChunkGrid;
 import org.janelia.saalfeldlab.n5.zarr.codec.ZarrRawBlockCodecInfo;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodec;
+import org.janelia.saalfeldlab.n5.zarr.codec.transpose.TransposeCodecInfo;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
